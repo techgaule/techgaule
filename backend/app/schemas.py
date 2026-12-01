@@ -147,6 +147,78 @@ class CtfdTeamsResponse(APIModel):
     personal_selected: bool
 
 
+class CtfdChallengeSummary(APIModel):
+    id: int
+    name: str
+    category: str
+    value: int
+    type: str
+    solves: int | None
+    solved_by_me: bool
+    tags: list[str]
+    difficulty: str | None
+
+
+class CtfdChallengeHint(APIModel):
+    id: int
+    title: str
+    cost: int
+    content: str | None = None
+
+
+class CtfdChallengeFile(APIModel):
+    index: int
+    name: str
+
+
+class CtfdChallengeDetail(CtfdChallengeSummary):
+    description: str
+    files: list[CtfdChallengeFile]
+    hints: list[CtfdChallengeHint]
+    attempts: int | None = None
+
+
+class CtfdChallengePage(APIModel):
+    items: list[CtfdChallengeSummary]
+    page: int
+    per_page: int
+    total: int
+    pages: int
+    categories: list[str]
+    difficulties: list[str]
+
+
+class CtfdAttemptRequest(APIModel):
+    challenge_id: int = Field(gt=0)
+    submission: str = Field(min_length=1, max_length=4096)
+
+    @field_validator("submission")
+    @classmethod
+    def submission_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Submission must not be blank.")
+        return value
+
+
+class CtfdAttemptResponse(APIModel):
+    status: Literal[
+        "correct",
+        "incorrect",
+        "already_solved",
+        "ratelimited",
+        "paused",
+        "partial",
+        "unknown",
+    ]
+
+
+class CtfdHintResponse(APIModel):
+    id: int
+    title: str
+    cost: int
+    content: str
+
+
 class CtfdHandoffRequest(APIModel):
     team_id: uuid.UUID | None = None
 

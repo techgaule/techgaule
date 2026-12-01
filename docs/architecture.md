@@ -20,6 +20,38 @@ Organization and team roles are separate from platform roles and are stored only
 
 Alembic migrations manage the TechGaule schema. Both PostgreSQL databases and both Redis services have no host-published ports in Compose; the frontend, API, and CTFd web service are bound to loopback for local use. Do not point the TechGaule `DATABASE_URL` at the CTFd database. CTFd 3.8.9's upstream deployment defaults recommend MySQL; this deployment adds `psycopg2-binary` to the version-pinned image to use PostgreSQL, which remains an operator-risk compatibility choice requiring explicit integration testing before production.
 
+### Milestone 5A verification status — 2026-12-01
+
+The official [CTFd installation guide](https://docs.ctfd.io/docs/deployment/installation/) says MySQL is recommended, while PostgreSQL is tested but uncommon and may be deprecated. PostgreSQL 17 is therefore retained only as the current local configuration; this is not a production compatibility approval. The existing `techgaule_ctfd-postgres-data` and `techgaule_ctfd-data` volumes must be backed up and their contents verified before any database-engine change. The local `.env` and database credentials were unavailable during this verification, so no database switch, backup, or migration was attempted. Preserve both original volumes and the matching environment configuration as the rollback source; plan and rehearse a CTFd-specific data migration and restore before switching to MySQL.
+
+The host resolves PyPI and files.pythonhosted.org and completes TLS 1.3 with normal certificate verification; downloading the pinned FastAPI wheel from the host succeeded. The Python 3.12.16 API base image has pip 25.0.1 and a CA bundle, and container DNS resolves PyPI over IPv4 and IPv6. TCP/443 connects from containers, but verified TLS handshakes time out from both the Docker bridge and host network modes. The bridge and host interface MTU are both 1500; host IPv6 is unrouted, but forced IPv4 container TLS fails too. No proxy variables or Docker daemon proxy settings were found. This isolates the failure to container-originated outbound TLS egress in this environment; the precise firewall/filtering/packet-path mechanism is not identifiable from available container access. It is not a DNS failure or a demonstrated CA-chain error. Do not change MTU, DNS, CA trust, package pins, or TLS settings without evidence. No TLS bypass, unverified package download, or mirror was used; API and worker builds remain blocked pending infrastructure-level network investigation.
+
+If container egress cannot be restored, an owner-approved trusted CI runner or approved internal package proxy may be considered. Do not send this repository to an unapproved runner. Any proxy must use verified TLS and preserve dependency pins; validate downloaded artifacts against trusted package hashes where available. Neither alternative has been configured or tested.
+
+Verification executed: 39 backend tests passed with SQLite and the same 39 passed against a disposable PostgreSQL 17 database; all four TechGaule Alembic migrations upgraded successfully. Frontend lint, TypeScript checking, and production build passed. Compose interpolation validation passed with placeholders, not actual credentials. The CTFd custom image built, clean CTFd migrations reached `48d8250d19bd` on a separate disposable PostgreSQL 17 database, the identity plugin loaded, and the isolated CTFd service served its setup page and returned HTTP 200 after restart. An API-backed SSO handoff provisioned a CTFd user/team, established a CTFd session, and allowed `/challenges`; replay was rejected (401), and a CTFd email collision was rejected (409) without linking the TechGaule mapping. An authorized TechGaule team captain was also provisioned into the corresponding CTFd team. These were scripted HTTP tests, not browser automation. Focused API tests cover invalid/missing integration credentials, expired/replayed grants, duplicate CTFd IDs, removed membership, and account suspension; plugin tests cover unsafe API URLs/return URLs, redirects, outages, timeouts, and empty successful link responses.
+
+The full Compose stack was not started: no local `.env` or credentials were present, and API/worker image builds remain blocked by container PyPI egress. Tests used disposable PostgreSQL and Redis resources, not the existing named CTFd volumes. Actual browser automation, verified-email delivery, ordinary team-member and captain-transfer end-to-end flows, CTFd data import/export, persistence of named uploads, and production HTTPS remain unverified. All six pre-existing volumes (`techgaule_avatar-data`, `techgaule_ctfd-data`, `techgaule_ctfd-postgres-data`, `techgaule_ctfd-redis-data`, `techgaule_postgres-data`, `techgaule_redis-data`) were confirmed present and left untouched. The CTFd PostgreSQL deployment remains a documented operator risk, not a production compatibility approval; do not mark Milestone 5 complete.
+
+### CTFd data backup and restore planning
+
+Do not migrate the current CTFd PostgreSQL data until a backup has been created and restored successfully in an isolated test environment. With the Compose stack and its real `.env` running, create a logical CTFd database backup and a separate uploads archive; keep both outside the repository and restrict access:
+
+```sh
+docker compose exec -T ctfd-postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$HOME/ctfd-postgres.dump"
+docker run --rm --mount type=volume,source=techgaule_ctfd-data,target=/uploads,readonly alpine:3.21 tar -C /uploads -czf - . > "$HOME/ctfd-uploads.tar.gz"
+```
+
+Verify checksums and file readability. Restore only into newly created, isolated targets:
+
+```sh
+docker compose exec ctfd-postgres sh -c 'createdb -U "$POSTGRES_USER" ctfd_restore_test'
+docker compose exec -T ctfd-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d ctfd_restore_test' < "$HOME/ctfd-postgres.dump"
+docker volume create ctfd-uploads-restore-test-20261201
+docker run --rm --mount type=volume,source=ctfd-uploads-restore-test-20261201,target=/uploads --mount type=bind,source="$HOME/ctfd-uploads.tar.gz",target=/backup.tar.gz,readonly alpine:3.21 sh -c 'tar -xzf /backup.tar.gz -C /uploads'
+```
+
+Verify CTFd can read the restored configuration, users, challenges, and files before approving migration. Never use restore commands with `--clean` against the existing database, mount the original volumes read-write for a test restore, or remove/replace the original volumes. The backup and restore procedure has been documented but not executed against the existing CTFd data.
+
 ## API outline
 
 Base path: `/api/v1`
@@ -33,10 +65,15 @@ Base path: `/api/v1`
 | POST | `/ctfd/sso/consume` | CTFd-plugin-only grant consumption, authenticated by the private integration secret |
 | POST | `/ctfd/sso/link` | CTFd-plugin-only stable mapping of CTFd user/team numeric IDs |
 | POST | `/ctfd/sso/status` | CTFd-plugin-only live user, email-verification, and team-membership check |
+| GET | `/ctfd/challenges` | Read the current user's visible CTFd challenges, with search, category/difficulty filters, and pagination |
+| GET | `/ctfd/challenges/{challenge_id}` | Read CTFd-owned challenge details, files, hint state, and user-specific solve state |
+| POST | `/ctfd/challenges/attempt` | Submit a flag to CTFd for the mapped user/team |
+| POST | `/ctfd/challenges/{challenge_id}/hints/{hint_id}/unlock` | Ask CTFd to unlock and charge for a hint |
+| GET | `/ctfd/challenges/{challenge_id}/files/{file_index}` | Re-authorize and proxy a CTFd-signed attachment without returning its signed URL |
 
 ## Milestone 3 dashboard data
 
-The authenticated dashboard reads real learning enrollments and progress from PostgreSQL. Learning paths and modules are seeded migration data, not fabricated dashboard statistics. Challenge points and rankings remain unavailable until CTFd integration.
+The authenticated dashboard reads real learning enrollments and progress from PostgreSQL. Learning paths and modules are seeded migration data, not fabricated dashboard statistics. The M5B challenge workspace reads per-challenge values and user-specific solve state from CTFd; aggregate challenge statistics and rankings are not part of the dashboard.
 
 Milestone 3 tables:
 
@@ -93,9 +130,21 @@ This deployment intentionally runs one shared CTFd instance for practice and one
 
 CTFd's first-run admin is managed separately in CTFd. Self-registration is disabled by the plugin, and non-admin CTFd sessions without a valid TechGaule mapping are rejected. Keep the integration secret distinct from both database passwords and the CTFd `SECRET_KEY`; production must route the browser to CTFd over HTTPS and keep the API plugin endpoints on a private trusted network.
 
+The CTFd plugin only accepts the Compose-internal API URL `http://api:8000/api/v1/ctfd/sso`, uses a three-second timeout, and refuses HTTP redirects so the integration key cannot be forwarded to another host. Changing the internal service address requires an explicit code/configuration review rather than an arbitrary URL override.
+
+### Milestone 5B — challenge workspace boundary
+
+The authenticated FastAPI routes derive the CTFd user and team IDs from the caller's active `CtfdUserMapping` and `CtfdTeamMapping`; requests do not accept client-supplied identity or score values. The plugin requires the integration secret, confirms that the CTFd account's stable `oauth_id` and team match that server-resolved mapping, then invokes CTFd 3.8.9's own user-scoped challenge, attempt, hint, and detail APIs in that account's session. No CTFd administrator API token is used. CTFd continues to decide challenge visibility, prerequisites, attempt/rate limits, team-scoped solve state, hint eligibility/cost, and scoring. Removed or suspended TechGaule identities are rejected by the plugin's live status check.
+
+The API calls only the fixed internal CTFd origin `http://ctfd:8000`; user-controlled URLs are not accepted. The API and plugin use explicit timeouts, do not follow redirects, and return generic service errors instead of upstream response bodies. Flag values are sent only in the POST body. The plugin redacts CTFd's challenge-attempt log field; CTFd still stores submissions in its own submission records as required by its challenge engine. Descriptions are emitted as plain response strings and rendered as React text, never raw HTML.
+
+CTFd's signed attachment URL stays between the API and CTFd: the API verifies the caller's current identity/membership, obtains a fresh challenge detail, validates the relative `/files/` path, and streams the file through the authenticated route. The browser receives a file index and filename, not the CTFd capability token. Difficulty is not a standard CTFd 3.8.9 property; it is displayed only from an explicit custom `difficulty` field or a `difficulty:` tag using `beginner`, `easy`, `medium`, `hard`, or `expert`. No value is fabricated when metadata is absent.
+
+This workspace is development-only until focused tests pass and live CTFd/browser checks are completed. It is built for the existing shared practice instance/global event only; it does not create challenge data, organization-private events, or a separate score database. Live attachment and hint behavior, complete stack startup, and browser-based authentication remain unverified.
+
 ## Deliberate milestone boundaries
 
-This milestone establishes identity and data boundaries; it is not the complete platform. CTFd owns challenge, submission, solve, scoring, and global event data; TechGaule does not yet expose per-user challenge statistics in its dashboard or provide organization-private events. Avatar malware scanning and production object storage are not implemented. CTFd PostgreSQL compatibility, clean-database migration, full Compose startup, CTFd SSO end-to-end, persistence/restart behavior, and PostgreSQL API integration remain to be verified.
+This milestone establishes identity and data boundaries; it is not the complete platform. CTFd owns challenge, submission, solve, scoring, and global event data; TechGaule does not yet expose aggregate challenge statistics in its dashboard or provide organization-private events. Avatar malware scanning and production object storage are not implemented. CTFd PostgreSQL compatibility, clean-database migration, full Compose startup, CTFd SSO end-to-end, persistence/restart behavior, and PostgreSQL API integration remain to be verified.
 
 Production deployment still requires organization-specific secrets, SMTP, HTTPS termination, backups/restore drills, monitoring, privacy/terms review, and a PostgreSQL-backed CI/integration run. Development authentication cannot deliver mail unless SMTP is configured.
 

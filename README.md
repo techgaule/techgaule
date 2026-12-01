@@ -1423,7 +1423,7 @@ The repository includes a Next.js frontend, FastAPI API, TechGaule PostgreSQL da
 5. Configure SMTP variables to enable registration and email verification.
 6. Start services with `docker compose up --build`.
 
-The frontend is served at `http://localhost:3000`, the API at `http://localhost:8000`, and CTFd at `http://localhost:8001`. Both PostgreSQL databases and both Redis services are private to the Compose network. CTFd's first-run admin setup is managed separately from TechGaule. The TechGaule `/ctf` page creates a short-lived single-use identity handoff and enters the CTFd-native challenge/submission UI.
+The frontend is served at `http://localhost:3000`, the API at `http://localhost:8000`, and CTFd at `http://localhost:8001`. Both PostgreSQL databases and both Redis services are private to the Compose network. CTFd's first-run admin setup is managed separately from TechGaule. The TechGaule `/ctf` page creates a short-lived single-use identity handoff; `/challenges` is the CTFd-backed catalogue and challenge workspace.
 
 Run backend tests with `cd backend && PYTHONPATH=. pytest -q`. To run the API integration tests against PostgreSQL, set `TEST_DATABASE_URL` to a **dedicated disposable test database**; the suite creates and drops a uniquely named `tg_test_*` schema. Never point it at development or production data. Run frontend checks with `pnpm lint`, `pnpm exec tsc --noEmit`, and `pnpm build`.
 
@@ -1431,7 +1431,7 @@ See [docs/architecture.md](docs/architecture.md) for the API, authentication, au
 
 ## Milestone 3 workspace
 
-Milestone 3 adds database-backed learning paths, enrollments, module progress, user activity, notifications, session visibility, and secure avatar uploads. Challenge points remain unavailable on the TechGaule dashboard until a CTFd statistics connector is implemented.
+Milestone 3 adds database-backed learning paths, enrollments, module progress, user activity, notifications, session visibility, and secure avatar uploads. Per-challenge points and solve state are displayed in the M5B challenge workspace; aggregate CTFd statistics are not yet integrated into the dashboard.
 
 Learning paths are seeded by Alembic; enrollment and progress are user-owned and cannot be modified through another user's session. Avatar uploads must be PNG or JPEG, are content-validated with Pillow, and are stored in `AVATAR_STORAGE_DIR` outside the application source tree.
 
@@ -1448,3 +1448,15 @@ Milestone 4 UI and SQLite migration/API tests are present. PostgreSQL-specific m
 CTFd 3.8.9 is the authoritative challenge engine and runs in team mode. TechGaule provisions CTFd identities through a 60-second, single-use token submitted in a POST body; the backend stores only a digest, and email collisions are rejected rather than auto-linked. The entry page at `/ctf` supports individual practice or an active TechGaule team. A TechGaule team captain must complete the first CTFd login; captain changes synchronize on the next authenticated request. Team selection is stable after the first CTFd login to protect team-scoped solves and scores; a removed or archived membership immediately loses access and requires administrator reconciliation before changing teams.
 
 The deployment scope is one shared practice CTFd instance and one global event. Organization-private competitions and multiple independently isolated events are deferred. CTFd uses a separate PostgreSQL database, Redis service, and upload volume. Upstream CTFd recommends MySQL; this deployment adds a PostgreSQL driver to the pinned image, so PostgreSQL compatibility and full Docker startup are still unverified and must be tested before production.
+
+### Milestone 5A verification — 2026-12-01
+
+The local configuration retains PostgreSQL 17 for CTFd only as a temporary compatibility choice: upstream recommends MySQL and cautions that PostgreSQL use is uncommon and may be deprecated. Existing CTFd database and upload volumes were found, but the local `.env` and credentials were unavailable. No switch or modification to those volumes was attempted.
+
+The 39 backend tests passed on both SQLite and a disposable PostgreSQL 17 database; the CTFd custom image built, and a disposable CTFd/PostgreSQL/Redis setup completed migrations and served after restart. API-backed SSO, linked identity reuse, replay rejection, CTFd email-collision rejection, and team-captain provisioning passed. Frontend lint, TypeScript, and production build passed. The API/worker image build remains blocked: host package download and verified TLS work, but TLS handshakes time out from Python containers on both bridge and host networks. The full Compose stack and actual browser-based SSO remain unverified. All six existing Compose volumes were preserved. Do not treat Milestone 5 as production-ready; see [docs/architecture.md](docs/architecture.md) and [docs/roadmap.md](docs/roadmap.md) for evidence and remaining work.
+
+### Milestone 5B — CTFd challenge workspace (development-only)
+
+The `/challenges` workspace reads challenge metadata from the authenticated CTFd API, and sends flag attempts and hint unlocks back through CTFd. CTFd remains authoritative for visibility, prerequisites, attempt limits, hint costs, team solves, and scoring. The browser never receives the integration secret or CTFd's signed attachment token; attachment downloads are authenticated through FastAPI. Challenge descriptions are rendered as text, not trusted HTML. CTFd 3.8.9 does not provide a standard difficulty field: the workspace shows difficulty only when a custom field exists or a challenge has a `difficulty:` tag with one of `beginner`, `easy`, `medium`, `hard`, or `expert`; otherwise it remains unrated.
+
+This feature is development-only until its focused tests pass and it has been checked against a live CTFd deployment. Browser SSO, live hint/attachment flows, full Compose startup, PostgreSQL compatibility, and production HTTPS remain unverified. M5A stays blocked by container TLS egress and deployment verification; do not treat either milestone as production-ready.

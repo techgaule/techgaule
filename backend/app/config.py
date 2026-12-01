@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     avatar_storage_dir: str = "/var/lib/techgaule/avatars"
     avatar_max_bytes: int = 2 * 1024 * 1024
     ctfd_public_url: str = "http://localhost:8001"
+    ctfd_internal_url: str = "http://ctfd:8000"
     ctfd_integration_secret: str = ""
     ctfd_handoff_ttl_seconds: int = 60
 

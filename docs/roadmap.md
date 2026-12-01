@@ -60,10 +60,37 @@
 - [x] Add CTFd plugin account provisioning, email-collision rejection, registration blocking, and live membership checks.
 - [x] Add the authenticated TechGaule CTF entry page and team selection.
 - [x] Document the single shared practice instance/global event boundary and deferred organization-private events.
-- [ ] Run backend SQLite and PostgreSQL integration tests for grant replay, identity collisions, team authorization, and revocation.
+- [x] Run backend SQLite and PostgreSQL integration tests for grant replay, identity collisions, team authorization, and revocation (39 passed on each).
 - [ ] Build and start the CTFd/PostgreSQL Compose services; verify migration, health, and persistent restart behavior.
 - [ ] Complete an end-to-end browser SSO and team/scoring test against the pinned CTFd release.
 - [ ] Verify CTFd 3.8.9 PostgreSQL compatibility beyond startup before considering production use.
+
+### Milestone 5A — integration verification and hardening
+
+- [x] Confirm official CTFd 3.8.9 documentation recommends MySQL and identifies PostgreSQL compatibility as an operator risk.
+- [x] Reproduce the API/worker pip TLS failure and compare host and container DNS/TLS behavior; no TLS verification was disabled.
+- [x] Validate Compose configuration interpolation with non-secret placeholders.
+- [x] Run existing backend SQLite tests and frontend lint, TypeScript, and production build.
+- [x] Reject CTFd API URL overrides outside the internal service endpoint, disable redirects, and test link-ID collision responses.
+- [x] Compare verified PyPI TLS from host, Docker bridge, and host-network containers; network mode did not resolve container handshake timeouts.
+- [x] Document safe logical CTFd database/uploads backup and isolated restore procedure; existing data volumes remain untouched.
+- [x] Build CTFd image and run fresh CTFd migrations on disposable PostgreSQL 17; verify plugin loads and service restarts.
+- [x] Run scripted (not browser-based) API-to-CTFd SSO, session access, replay rejection, email-collision rejection, and captain-team mapping.
+- [ ] Select the CTFd database engine after backing up and verifying existing CTFd database and upload data.
+- [ ] Restore container-to-PyPI TLS connectivity and build API/worker images from the shared backend Dockerfile.
+- [ ] If local container egress cannot be restored, obtain approval for a trusted CI runner or approved TLS-validating package proxy before building; verify pinned artifacts and hashes.
+- [ ] Start the complete stack using the actual local environment and verify health, migrations, communications, persistence, and restart behavior.
+- [ ] Run actual browser SSO plus ordinary team-member, removal, captain-transfer, and cross-organization workflows.
+- [ ] Complete production HTTPS, secret management, backup/restore, monitoring, and deployment review.
+
+### Milestone 5B — CTFd-backed challenge workspace (development-only)
+
+- [ ] Add authenticated challenge catalogue/detail endpoints backed by the pinned CTFd 3.8.9 user APIs.
+- [ ] Route submissions, hint unlocks, and protected attachments through the server-side identity mapping; keep CTFd authoritative for scoring and rules.
+- [ ] Add search, category/difficulty filters, pagination, safe text rendering, and explicit loading/empty/error states.
+- [ ] Add focused API/plugin tests for identity scope, submissions, hint/attachment behavior, malformed responses, and outages.
+- [ ] Run backend, plugin, frontend lint/typecheck/build checks and record exact results.
+- [ ] Verify the feature against live CTFd and a real browser after M5A deployment blockers are resolved.
 
 ## Phase 6 — CTF challenge operations
 

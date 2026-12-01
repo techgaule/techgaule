@@ -11,6 +11,7 @@ const navigation = [
   { label: "Learn", href: "/#learn" },
   { label: "Labs", href: "/#labs" },
   { label: "CTF Practice", href: "/ctf" },
+  { label: "Challenges", href: "/challenges" },
   { label: "Community", href: "/#community" },
   { label: "About", href: "/#about" },
 ];

@@ -34,6 +34,10 @@ function apiBaseUrl(): string {
   return (configured || "http://localhost:8000/api/v1").replace(/\/+$/, "");
 }
 
+export function apiUrl(path: string): string {
+  return `${apiBaseUrl()}${path}`;
+}
+
 async function responseError(response: Response): Promise<ApiError> {
   let message = `Request failed (${response.status}).`;
   try {
@@ -60,7 +64,7 @@ export async function apiRequest<T>(
   }
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const csrfResponse = await fetch(`${apiBaseUrl()}/auth/csrf`, {
+    const csrfResponse = await fetch(apiUrl("/auth/csrf"), {
       credentials: "include",
       cache: "no-store",
     });
@@ -71,7 +75,7 @@ export async function apiRequest<T>(
     headers.set("X-CSRF-Token", csrf.csrf_token);
   }
 
-  const response = await fetch(`${apiBaseUrl()}${path}`, {
+  const response = await fetch(apiUrl(path), {
     ...init,
     method,
     headers,
