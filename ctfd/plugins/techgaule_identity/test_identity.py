@@ -154,23 +154,29 @@ class CTFdIdentityPluginTests(unittest.TestCase):
         class FakeResponse:
             status_code = 200
 
-            @staticmethod
-            def get_json(silent=False):
+            def __init__(self, result_status):
+                self.result_status = result_status
+
+            def get_json(self, silent=False):
                 return {
                     "success": True,
                     "data": {
-                        "status": "incorrect",
+                        "status": self.result_status,
                         "message": "flag{secret} was not accepted",
                     },
                 }
 
-        with app.app_context():
-            response = plugin._safe_ctfd_api_response(
-                FakeResponse(),
-                include_attempt_status=True,
-            )
+        for result_status in ("correct", "incorrect"):
+            with app.app_context():
+                response = plugin._safe_ctfd_api_response(
+                    FakeResponse(result_status),
+                    include_attempt_status=True,
+                )
 
-        self.assertEqual(response.get_json(), {"success": True, "data": {"status": "incorrect"}})
+            self.assertEqual(
+                response.get_json(),
+                {"success": True, "data": {"status": result_status}},
+            )
 
     def test_attempt_proxy_sanitizes_unknown_ctfd_results(self):
         app = Flask(__name__)
@@ -219,6 +225,30 @@ class CTFdIdentityPluginTests(unittest.TestCase):
         self.assertEqual(recorded[0][2]["submission"], b"[redacted]")
         self.assertEqual(recorded[0][2]["challenge_id"], 7)
         self.assertEqual(recorded[1][2]["name"], "learner")
+
+    def test_ctfd_challenge_logger_is_wrapped_to_redact_submissions(self):
+        recorded = []
+
+        def fake_log(action, template, **values):
+            recorded.append((action, template, values))
+
+        app = Flask(__name__)
+        with app.app_context():
+            from CTFd.api.v1 import challenges
+
+            original_log = challenges.log
+            try:
+                challenges.log = fake_log
+                plugin._redact_ctfd_submission_logs()
+                challenges.log(
+                    "submissions",
+                    "submitted {submission}",
+                    submission=b"flag{secret}",
+                )
+            finally:
+                challenges.log = original_log
+
+        self.assertEqual(recorded[0][2]["submission"], b"[redacted]")
 
     def test_integration_challenge_identity_requires_exact_ctfd_user_and_team(self):
         lookups = []

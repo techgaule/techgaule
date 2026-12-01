@@ -83,13 +83,13 @@
 - [ ] Run actual browser SSO plus ordinary team-member, removal, captain-transfer, and cross-organization workflows.
 - [ ] Complete production HTTPS, secret management, backup/restore, monitoring, and deployment review.
 
-### Milestone 5B — CTFd-backed challenge workspace (development-only)
+### Milestone 5B — CTFd-backed challenge workspace (development complete; live validation pending)
 
-- [ ] Add authenticated challenge catalogue/detail endpoints backed by the pinned CTFd 3.8.9 user APIs.
-- [ ] Route submissions, hint unlocks, and protected attachments through the server-side identity mapping; keep CTFd authoritative for scoring and rules.
-- [ ] Add search, category/difficulty filters, pagination, safe text rendering, and explicit loading/empty/error states.
-- [ ] Add focused API/plugin tests for identity scope, submissions, hint/attachment behavior, malformed responses, and outages.
-- [ ] Run backend, plugin, frontend lint/typecheck/build checks and record exact results.
+- [x] Add authenticated challenge catalogue/detail endpoints backed by the pinned CTFd 3.8.9 user APIs.
+- [x] Route submissions, hint unlocks, and protected attachments through the server-side identity mapping; keep CTFd authoritative for scoring and rules.
+- [x] Add search, category/difficulty filters, pagination, safe text rendering, and explicit loading/empty/error states.
+- [x] Add focused API/plugin tests for identity scope, submissions, hint/attachment behavior, malformed responses, and outages.
+- [x] Run backend, plugin, frontend lint/typecheck/build checks and record exact results.
 - [ ] Verify the feature against live CTFd and a real browser after M5A deployment blockers are resolved.
 
 ## Phase 6 — CTF challenge operations

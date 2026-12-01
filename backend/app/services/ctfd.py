@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import PurePosixPath
+from time import monotonic
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
@@ -9,7 +10,11 @@ from app.config import Settings
 
 
 CTFD_REQUEST_TIMEOUT = httpx.Timeout(8.0, connect=3.0)
-CTFD_FILE_TIMEOUT = httpx.Timeout(30.0, connect=3.0)
+CTFD_FILE_READ_TIMEOUT_SECONDS = 5.0
+CTFD_FILE_TIMEOUT = httpx.Timeout(CTFD_FILE_READ_TIMEOUT_SECONDS, connect=3.0)
+CTFD_FILE_MAX_BYTES = 50 * 1024 * 1024
+CTFD_FILE_MAX_DURATION_SECONDS = 60.0
+CTFD_FILE_CHUNK_SIZE = 64 * 1024
 INTEGRATION_HEADER = "X-TechGaule-Integration-Key"
 
 
@@ -139,6 +144,7 @@ class CtfdIntegrationClient:
                 detail="CTFd returned an invalid attachment location.",
             )
 
+        started_at = monotonic()
         try:
             client = httpx.Client(
                 timeout=CTFD_FILE_TIMEOUT,
@@ -155,6 +161,27 @@ class CtfdIntegrationClient:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="CTFd is temporarily unavailable.",
             ) from error
+
+        content_length = response.headers.get("content-length")
+        if content_length is not None:
+            if (
+                len(content_length) > 20
+                or not content_length.isascii()
+                or not content_length.isdecimal()
+            ):
+                response.close()
+                client.close()
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="CTFd returned an invalid attachment size.",
+                )
+            if int(content_length) > CTFD_FILE_MAX_BYTES:
+                response.close()
+                client.close()
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="CTFd attachment exceeds the download size limit.",
+                )
 
         if 300 <= response.status_code < 400:
             response.close()
@@ -190,10 +217,27 @@ class CtfdIntegrationClient:
             character if character.isascii() and (character.isalnum() or character in "._-") else "_"
             for character in name
         ) or "ctfd-attachment"
+        stream_deadline = started_at + max(
+            0,
+            CTFD_FILE_MAX_DURATION_SECONDS - CTFD_FILE_READ_TIMEOUT_SECONDS,
+        )
 
         def content() -> Iterator[bytes]:
+            total_bytes = 0
             try:
-                yield from response.iter_bytes()
+                for chunk in response.iter_bytes(chunk_size=CTFD_FILE_CHUNK_SIZE):
+                    if monotonic() > stream_deadline:
+                        raise HTTPException(
+                            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                            detail="CTFd attachment transfer timed out.",
+                        )
+                    total_bytes += len(chunk)
+                    if total_bytes > CTFD_FILE_MAX_BYTES:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail="CTFd attachment exceeds the download size limit.",
+                        )
+                    yield chunk
             except httpx.HTTPError as error:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

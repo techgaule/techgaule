@@ -14,7 +14,10 @@ from app.models import (
     utcnow,
 )
 from app.api.routes.ctfd import get_ctfd_client
-from app.services.ctfd import CtfdIntegrationClient
+from app.services.ctfd import (
+    CTFD_FILE_MAX_BYTES,
+    CtfdIntegrationClient,
+)
 
 from conftest import csrf, register_and_verify
 
@@ -400,6 +403,39 @@ def test_ctfd_challenge_requires_an_active_link_before_contacting_ctfd(api):
     assert fake.calls == []
 
 
+def test_ctfd_challenge_endpoints_reject_unauthenticated_users(api):
+    client, _, _ = api
+    fake = FakeCtfdClient()
+    client.app.dependency_overrides[get_ctfd_client] = lambda: fake
+    csrf_token = "unauthenticated-csrf-token"
+    csrf_headers = {
+        "Cookie": f"tg_csrf={csrf_token}",
+        "X-CSRF-Token": csrf_token,
+    }
+
+    for path in (
+        "/api/v1/ctfd/challenges",
+        "/api/v1/ctfd/challenges/11",
+        "/api/v1/ctfd/challenges/11/files/0",
+    ):
+        response = client.get(path)
+        assert response.status_code == 401
+
+    attempt = client.post(
+        "/api/v1/ctfd/challenges/attempt",
+        headers=csrf_headers,
+        json={"challenge_id": 11, "submission": "flag{unauthenticated}"},
+    )
+    hint = client.post(
+        "/api/v1/ctfd/challenges/11/hints/7/unlock",
+        headers=csrf_headers,
+        json={},
+    )
+    assert attempt.status_code == 401
+    assert hint.status_code == 401
+    assert fake.calls == []
+
+
 def test_ctfd_challenge_details_hide_signed_file_capabilities_and_proxy_files(api):
     client, sender, _ = api
     _link_current_personal_user(client, sender)
@@ -527,9 +563,13 @@ def test_removed_team_member_cannot_access_ctfd_challenges(api):
     fake = FakeCtfdClient()
     client.app.dependency_overrides[get_ctfd_client] = lambda: fake
 
-    response = client.get("/api/v1/ctfd/challenges")
+    responses = [
+        client.get("/api/v1/ctfd/challenges"),
+        client.get("/api/v1/ctfd/challenges/11"),
+        client.get("/api/v1/ctfd/challenges/11/files/0"),
+    ]
 
-    assert response.status_code == 409
+    assert [response.status_code for response in responses] == [409, 409, 409]
     assert fake.calls == []
 
 
@@ -606,3 +646,130 @@ def test_ctfd_service_rejects_malformed_success_response(monkeypatch):
         ctfd.request_json("/plugins/techgaule/challenges/list", {})
 
     assert malformed.value.status_code == 503
+
+
+class FakeAttachmentResponse:
+    status_code = 200
+
+    def __init__(self, chunks=(), headers=None):
+        self.chunks = chunks
+        self.headers = headers or {}
+        self.closed = False
+
+    @property
+    def is_success(self):
+        return 200 <= self.status_code < 300
+
+    def iter_bytes(self, chunk_size):
+        assert chunk_size > 0
+        yield from self.chunks
+
+    def close(self):
+        self.closed = True
+
+
+class FakeAttachmentClient:
+    def __init__(self, response):
+        self.response = response
+        self.closed = False
+        self.request_options = None
+        self.client_options = None
+
+    def build_request(self, method, url):
+        return method, url
+
+    def send(self, request, stream=False):
+        self.request_options = (request, stream)
+        return self.response
+
+    def close(self):
+        self.closed = True
+
+
+def _mock_attachment_client(monkeypatch, response):
+    client = FakeAttachmentClient(response)
+
+    def create_client(**kwargs):
+        client.client_options = kwargs
+        return client
+
+    monkeypatch.setattr(
+        "app.services.ctfd.httpx.Client",
+        create_client,
+    )
+    return client
+
+
+def test_ctfd_attachment_rejects_oversized_content_length(monkeypatch):
+    response = FakeAttachmentResponse(
+        headers={"content-length": str(CTFD_FILE_MAX_BYTES + 1)}
+    )
+    client = _mock_attachment_client(monkeypatch, response)
+    ctfd = CtfdIntegrationClient(get_settings())
+
+    with pytest.raises(HTTPException) as oversized:
+        ctfd.open_attachment("/files/capture.zip?token=signed-token")
+
+    assert oversized.value.status_code == 413
+    assert response.closed
+    assert client.closed
+
+
+def test_ctfd_attachment_caps_streamed_bytes_without_content_length(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.ctfd.CTFD_FILE_MAX_BYTES",
+        4,
+    )
+    response = FakeAttachmentResponse(chunks=(b"1234", b"5"))
+    client = _mock_attachment_client(monkeypatch, response)
+    ctfd = CtfdIntegrationClient(get_settings())
+    content, _, _ = ctfd.open_attachment(
+        "/files/capture.zip?token=signed-token"
+    )
+    received = []
+
+    with pytest.raises(HTTPException) as oversized:
+        for chunk in content:
+            received.append(chunk)
+
+    assert b"".join(received) == b"1234"
+    assert oversized.value.status_code == 413
+    assert response.closed
+    assert client.closed
+
+
+def test_ctfd_attachment_caps_total_transfer_duration(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.ctfd.CTFD_FILE_MAX_DURATION_SECONDS",
+        1,
+    )
+    times = iter((0.0, 1.1))
+    monkeypatch.setattr("app.services.ctfd.monotonic", lambda: next(times))
+    response = FakeAttachmentResponse(chunks=(b"chunk",))
+    client = _mock_attachment_client(monkeypatch, response)
+    ctfd = CtfdIntegrationClient(get_settings())
+    content, _, _ = ctfd.open_attachment(
+        "/files/capture.zip?token=signed-token"
+    )
+
+    with pytest.raises(HTTPException) as timed_out:
+        next(content)
+
+    assert timed_out.value.status_code == 504
+    assert response.closed
+    assert client.closed
+
+
+def test_ctfd_attachment_rejects_redirect_without_following(monkeypatch):
+    response = FakeAttachmentResponse()
+    response.status_code = 302
+    client = _mock_attachment_client(monkeypatch, response)
+    ctfd = CtfdIntegrationClient(get_settings())
+
+    with pytest.raises(HTTPException) as redirected:
+        ctfd.open_attachment("/files/capture.zip?token=signed-token")
+
+    assert redirected.value.status_code == 503
+    assert client.client_options["follow_redirects"] is False
+    assert response.closed
+    assert client.closed
