@@ -403,6 +403,9 @@ export default function ChallengesPage() {
                 {challenge.files.length > 0 ? (
                   <div className="ctf-detail-block">
                     <h3>Attachments</h3>
+                    <p className="account-muted">
+                      Downloads are limited to 50 MiB per file.
+                    </p>
                     <ul>
                       {challenge.files.map((file) => (
                         <li key={file.index}>
