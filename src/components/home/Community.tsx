@@ -12,7 +12,7 @@ export default function Community() {
             title="Learn Together. Grow Together."
             description="TechGaule is a community where learners and cybersecurity enthusiasts share knowledge, solve challenges, and build practical skills."
           />
-          <ButtonLink href="#get-started">
+          <ButtonLink href="/register">
             Join Community <ArrowRight aria-hidden="true" />
           </ButtonLink>
         </div>

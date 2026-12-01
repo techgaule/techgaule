@@ -13,7 +13,7 @@ export default function CTA() {
               generation of cybersecurity professionals.
             </p>
           </div>
-          <ButtonLink href="#learn">
+          <ButtonLink href="/register">
             Get Started <ArrowRight aria-hidden="true" />
           </ButtonLink>
         </div>

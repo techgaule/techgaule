@@ -768,7 +768,7 @@ Background jobs:
 Celery.
 
 Challenge engine:
-Custom TechGaule challenge management initially, with the option to integrate CTFd for suitable competition functionality later.
+CTFd is the authoritative challenge, submission, solve, scoring, and global event engine. It runs as a separate version-pinned service with a separate PostgreSQL database and Redis instance.
 
 Storage:
 S3-compatible object storage.
@@ -1100,14 +1100,10 @@ These are recommended technologies, not irreversible decisions.
 
 ## Phase 3 — CTF Engine
 
-- Build challenge database.
-- Build challenge listing.
-- Implement categories.
-- Implement difficulty filters.
-- Build challenge details.
-- Implement file downloads.
-- Implement flag validation.
-- Implement scoring.
+- Integrate CTFd as the challenge and scoring authority.
+- Expose a safe TechGaule identity handoff to the CTFd browser UI.
+- Build challenge discovery and content links in the TechGaule frontend.
+- Add challenge statistics to the TechGaule dashboard.
 
 ## Phase 4 — Learning Features
 
@@ -1413,3 +1409,42 @@ Organized CTF competitions, paid event hosting and international expansion will 
 Learn. Practice. Research. Grow.
 
 *Built with curiosity. Driven by knowledge. Focused on a safer digital future.*
+
+---
+
+## Developer quickstart — Milestone 5
+
+The repository includes a Next.js frontend, FastAPI API, TechGaule PostgreSQL database, and a separate CTFd/PostgreSQL deployment. For local services:
+
+1. Copy `.env.example` to `.env`.
+2. Set `SECRET_KEY` to a new value from `python -c "import secrets; print(secrets.token_hex(32))"`.
+3. Generate distinct values for `CTFD_SECRET_KEY` and `CTFD_INTEGRATION_SECRET`.
+4. Replace both PostgreSQL passwords and their matching database URLs. Use URL-safe characters in database passwords.
+5. Configure SMTP variables to enable registration and email verification.
+6. Start services with `docker compose up --build`.
+
+The frontend is served at `http://localhost:3000`, the API at `http://localhost:8000`, and CTFd at `http://localhost:8001`. Both PostgreSQL databases and both Redis services are private to the Compose network. CTFd's first-run admin setup is managed separately from TechGaule. The TechGaule `/ctf` page creates a short-lived single-use identity handoff and enters the CTFd-native challenge/submission UI.
+
+Run backend tests with `cd backend && PYTHONPATH=. pytest -q`. To run the API integration tests against PostgreSQL, set `TEST_DATABASE_URL` to a **dedicated disposable test database**; the suite creates and drops a uniquely named `tg_test_*` schema. Never point it at development or production data. Run frontend checks with `pnpm lint`, `pnpm exec tsc --noEmit`, and `pnpm build`.
+
+See [docs/architecture.md](docs/architecture.md) for the API, authentication, authorization, database, and CTFd service boundaries, and [docs/roadmap.md](docs/roadmap.md) for delivery status and remaining work. This is not a production-launch sign-off: SMTP, HTTPS/reverse proxy, secrets management, independent PostgreSQL/CTFd compatibility checks, backups, and legal/privacy review remain required.
+
+## Milestone 3 workspace
+
+Milestone 3 adds database-backed learning paths, enrollments, module progress, user activity, notifications, session visibility, and secure avatar uploads. Challenge points remain unavailable on the TechGaule dashboard until a CTFd statistics connector is implemented.
+
+Learning paths are seeded by Alembic; enrollment and progress are user-owned and cannot be modified through another user's session. Avatar uploads must be PNG or JPEG, are content-validated with Pillow, and are stored in `AVATAR_STORAGE_DIR` outside the application source tree.
+
+## Milestone 4 — Organizations and teams
+
+The application includes organization creation and ownership, public/private discovery, scoped membership roles, join requests, invitation acceptance/revocation, team management, captaincy transfer, and organization/team activity records. Access decisions are enforced by FastAPI; the frontend only presents the available workflows. Organization and team invitation tokens are stored as digests, expire after seven days, and require a verified account with the invited email address. In development without SMTP, the API returns a local-only token for testing.
+
+Start the app using the same Compose quickstart above. Organization pages are available at `/organizations`, with organization management at `/organizations/{id}` and team workspaces at `/teams/{id}`. The Alembic head migration adds lifecycle state and invitation/request tables while preserving existing organization and team data. Users may join multiple teams in an organization; removal from an organization also removes their active team memberships. CTFd remains a separate service and database.
+
+Milestone 4 UI and SQLite migration/API tests are present. PostgreSQL-specific migration and full multi-service deployment checks remain part of the production readiness work; see [docs/roadmap.md](docs/roadmap.md).
+
+## Milestone 5 — Shared CTFd identity bridge
+
+CTFd 3.8.9 is the authoritative challenge engine and runs in team mode. TechGaule provisions CTFd identities through a 60-second, single-use token submitted in a POST body; the backend stores only a digest, and email collisions are rejected rather than auto-linked. The entry page at `/ctf` supports individual practice or an active TechGaule team. A TechGaule team captain must complete the first CTFd login; captain changes synchronize on the next authenticated request. Team selection is stable after the first CTFd login to protect team-scoped solves and scores; a removed or archived membership immediately loses access and requires administrator reconciliation before changing teams.
+
+The deployment scope is one shared practice CTFd instance and one global event. Organization-private competitions and multiple independently isolated events are deferred. CTFd uses a separate PostgreSQL database, Redis service, and upload volume. Upstream CTFd recommends MySQL; this deployment adds a PostgreSQL driver to the pinned image, so PostgreSQL compatibility and full Docker startup are still unverified and must be tested before production.

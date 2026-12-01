@@ -7,12 +7,12 @@ import ButtonLink from "@/components/ui/ButtonLink";
 import BrandLogo from "@/components/layout/BrandLogo";
 
 const navigation = [
-  { label: "Home", href: "#home" },
-  { label: "Learn", href: "#learn" },
-  { label: "Labs", href: "#labs" },
-  { label: "CTF Practice", href: "#challenges" },
-  { label: "Community", href: "#community" },
-  { label: "About", href: "#about" },
+  { label: "Home", href: "/#home" },
+  { label: "Learn", href: "/#learn" },
+  { label: "Labs", href: "/#labs" },
+  { label: "CTF Practice", href: "/ctf" },
+  { label: "Community", href: "/#community" },
+  { label: "About", href: "/#about" },
 ];
 
 export default function Navbar() {
@@ -27,7 +27,7 @@ export default function Navbar() {
       <div className="container">
         <div className="nav-shell">
           <Link
-            href="#home"
+            href="/#home"
             aria-label="TechGaule home"
             className="wordmark"
             onClick={closeMenu}
@@ -37,22 +37,22 @@ export default function Navbar() {
 
           <nav className="desktop-nav" aria-label="Main navigation">
             {navigation.map((item, index) => (
-              <a
+              <Link
                 key={item.href}
                 className="nav-link"
                 href={item.href}
                 aria-current={index === 0 ? "page" : undefined}
               >
                 {item.label}
-              </a>
+              </Link>
             ))}
           </nav>
 
           <div className="nav-actions">
-            <a className="nav-sign-in" href="#get-started">
+            <Link className="nav-sign-in" href="/login">
               Sign In
-            </a>
-            <ButtonLink href="#get-started" className="nav-get-started">
+            </Link>
+            <ButtonLink href="/register" className="nav-get-started">
               Get Started
             </ButtonLink>
           </div>
@@ -77,21 +77,21 @@ export default function Navbar() {
           hidden={!menuOpen}
         >
           {navigation.map((item, index) => (
-            <a
+            <Link
               key={item.href}
               href={item.href}
               aria-current={index === 0 ? "page" : undefined}
               onClick={closeMenu}
             >
               {item.label}
-            </a>
+            </Link>
           ))}
           <div className="mobile-nav-actions">
-            <a className="nav-sign-in" href="#get-started" onClick={closeMenu}>
+            <Link className="nav-sign-in" href="/login" onClick={closeMenu}>
               Sign In
-            </a>
+            </Link>
             <ButtonLink
-              href="#get-started"
+              href="/register"
               className="nav-get-started"
               onClick={closeMenu}
             >

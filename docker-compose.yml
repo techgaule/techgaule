@@ -1,0 +1,175 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_CTFD_URL: ${NEXT_PUBLIC_CTFD_URL:-http://localhost:8001}
+    environment:
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      AVATAR_STORAGE_DIR: ${AVATAR_STORAGE_DIR:-/var/lib/techgaule/avatars}
+      AVATAR_MAX_BYTES: ${AVATAR_MAX_BYTES:-2097152}
+      CTFD_PUBLIC_URL: ${CTFD_PUBLIC_URL:-http://localhost:8001}
+      CTFD_INTEGRATION_SECRET: ${CTFD_INTEGRATION_SECRET:?Set CTFD_INTEGRATION_SECRET in .env}
+      CTFD_HANDOFF_TTL_SECONDS: ${CTFD_HANDOFF_TTL_SECONDS:-60}
+    volumes:
+      - avatar-data:/var/lib/techgaule/avatars
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-techgaule}
+      POSTGRES_USER: ${POSTGRES_USER:-techgaule}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  ctfd-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${CTFD_POSTGRES_DB:-ctfd}
+      POSTGRES_USER: ${CTFD_POSTGRES_USER:-ctfd}
+      POSTGRES_PASSWORD: ${CTFD_POSTGRES_PASSWORD:?Set CTFD_POSTGRES_PASSWORD in .env}
+    volumes:
+      - ctfd-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  ctfd-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ctfd-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  ctfd:
+    build:
+      context: ./ctfd
+      dockerfile: Dockerfile
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: ${CTFD_DATABASE_URL:?Set CTFD_DATABASE_URL in .env}
+      SECRET_KEY: ${CTFD_SECRET_KEY:?Set CTFD_SECRET_KEY in .env}
+      REDIS_URL: redis://ctfd-redis:6379/0
+      UPLOAD_FOLDER: /var/lib/ctfd/uploads
+      TECHGAULE_API_URL: http://api:8000/api/v1/ctfd/sso
+      TECHGAULE_INTEGRATION_SECRET: ${CTFD_INTEGRATION_SECRET:?Set CTFD_INTEGRATION_SECRET in .env}
+      TECHGAULE_RETURN_URL: ${CTFD_RETURN_URL:-http://localhost:3000/ctf}
+    volumes:
+      - ctfd-data:/var/lib/ctfd/uploads
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      api:
+        condition: service_healthy
+      ctfd-postgres:
+        condition: service_healthy
+      ctfd-redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  avatar-data:
+  ctfd-postgres-data:
+  ctfd-redis-data:
+  ctfd-data:
