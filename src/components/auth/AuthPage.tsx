@@ -356,16 +356,22 @@ export default function AuthPage({ mode }: AuthPageProps) {
               minLength={12}
               maxLength={128}
             />
-            <label className="auth-checkbox">
+            <label className="auth-checkbox" htmlFor="accept-terms">
               <input
                 type="checkbox"
+                id="accept-terms"
                 name="accept_terms"
                 checked={values.accept_terms}
                 onChange={(event) => setValue("accept_terms", event.target.checked)}
                 required
               />
-              <span>I accept the Terms and Conditions.</span>
+              <span>I accept the Terms of Service and Privacy Policy.</span>
             </label>
+            <p className="auth-terms-links">
+              <Link href="/terms">Read the Terms of Service</Link>
+              {" · "}
+              <Link href="/privacy">Read the Privacy Policy</Link>
+            </p>
           </>
         ) : null}
 

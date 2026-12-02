@@ -1,11 +1,15 @@
 import hashlib
+import math
 import os
 import secrets
+from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 
 import requests
 from flask import abort, current_app, jsonify, redirect, request, session
 from sqlalchemy import text
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.engine import make_url
 
 from CTFd.cache import clear_team_session, clear_user_session
 from CTFd.models import Teams, Users, db
@@ -24,23 +28,92 @@ INTEGRATION_SECRET = os.environ.get("TECHGAULE_INTEGRATION_SECRET", "")
 RETURN_URL = os.environ.get("TECHGAULE_RETURN_URL", "http://localhost:3000/ctf")
 REQUEST_TIMEOUT = 3
 TRUSTED_API_URL = "http://api:8000/api/v1/ctfd/sso"
+_PLACEHOLDER_MARKERS = (
+    "change-me",
+    "changeme",
+    "default",
+    "development",
+    "example",
+    "password",
+    "placeholder",
+    "replace",
+    "sample",
+    "secret",
+    "test",
+    "your-",
+    "your_",
+)
+
+
+def _validate_production_secret(name, value):
+    normalized = value.casefold()
+    if not value or len(value) < 43 or any(
+        marker in normalized for marker in _PLACEHOLDER_MARKERS
+    ):
+        raise RuntimeError(f"{name} must be a high-entropy, non-placeholder secret.")
+
+    frequencies = [value.count(character) / len(value) for character in set(value)]
+    entropy = -sum(frequency * math.log2(frequency) for frequency in frequencies)
+    if entropy < 3.5:
+        raise RuntimeError(f"{name} must be a high-entropy, non-placeholder secret.")
 
 
 def _validate_config():
-    parsed = urlsplit(RETURN_URL)
     production = os.environ.get("ENVIRONMENT", "development") == "production"
+    try:
+        parsed = urlsplit(RETURN_URL)
+        parsed.port
+    except ValueError:
+        raise RuntimeError(
+            "CTFd TechGaule identity integration is not configured."
+        ) from None
     if (
         len(INTEGRATION_SECRET) < 32
         or API_URL != TRUSTED_API_URL
+        or parsed.hostname is None
         or parsed.scheme not in {"http", "https"}
         or not parsed.netloc
-        or parsed.username
-        or parsed.password
+        or parsed.username is not None
+        or parsed.password is not None
         or parsed.query
         or parsed.fragment
         or (production and parsed.scheme != "https")
     ):
         raise RuntimeError("CTFd TechGaule identity integration is not configured.")
+    if production:
+        database_url = os.environ.get("DATABASE_URL", "")
+        try:
+            parsed_database_url = make_url(database_url)
+            database_port = parsed_database_url.port
+        except (ArgumentError, TypeError, ValueError):
+            raise RuntimeError(
+                "CTFd DATABASE_URL must be a valid PostgreSQL connection URL."
+            ) from None
+        if (
+            parsed_database_url.drivername != "postgresql+psycopg2"
+            or not parsed_database_url.host
+            or not parsed_database_url.username
+            or not parsed_database_url.password
+            or (
+                database_port is not None
+                and not 1 <= database_port <= 65535
+            )
+        ):
+            raise RuntimeError(
+                "CTFd DATABASE_URL must use PostgreSQL with an explicit username and password."
+            )
+
+        secrets_to_validate = (
+            ("CTFd SECRET_KEY", os.environ.get("SECRET_KEY", "")),
+            ("CTFD_DATABASE_URL password", parsed_database_url.password),
+            ("CTFD_INTEGRATION_SECRET", INTEGRATION_SECRET),
+        )
+        unique_values = set()
+        for name, value in secrets_to_validate:
+            _validate_production_secret(name, value)
+            if value in unique_values:
+                raise RuntimeError(f"{name} must be independently generated.")
+            unique_values.add(value)
 
 
 def _post_backend(path, payload):
@@ -259,6 +332,137 @@ def _challenge_id(data):
     return challenge_id
 
 
+def _personal_ctfd_statistics(user):
+    challenges_response = _ctfd_api_request(user, "GET", "/api/v1/challenges")
+    solves_response = _ctfd_api_request(user, "GET", "/api/v1/users/me/solves")
+    fails_response = _ctfd_api_request(user, "GET", "/api/v1/users/me/fails")
+    responses = (
+        challenges_response.get_json(silent=True),
+        solves_response.get_json(silent=True),
+        fails_response.get_json(silent=True),
+    )
+    if any(
+        not _ctfd_response_succeeded(response)
+        or not isinstance(body, dict)
+        or body.get("success") is not True
+        or "data" not in body
+        for response, body in zip(
+            (challenges_response, solves_response, fails_response),
+            responses,
+            strict=True,
+        )
+    ):
+        abort(503)
+
+    challenge_rows, solve_body, fail_body = responses
+    challenges = challenge_rows["data"]
+    solves = solve_body["data"]
+    fail_meta = fail_body.get("meta")
+    fail_count = fail_meta.get("count") if isinstance(fail_meta, dict) else None
+    if (
+        not isinstance(challenges, list)
+        or not isinstance(solves, list)
+        or not isinstance(fail_body["data"], list)
+        or isinstance(fail_count, bool)
+        or not isinstance(fail_count, int)
+        or fail_count < 0
+    ):
+        abort(503)
+
+    challenge_by_id = {}
+    category_totals = {}
+    seen_challenge_ids = set()
+    for challenge in challenges:
+        if not isinstance(challenge, dict):
+            abort(503)
+        challenge_id = challenge.get("id")
+        name = challenge.get("name")
+        category = challenge.get("category")
+        challenge_type = challenge.get("type")
+        if (
+            isinstance(challenge_id, bool)
+            or not isinstance(challenge_id, int)
+            or challenge_id <= 0
+            or challenge_id in seen_challenge_ids
+            or not isinstance(name, str)
+            or not name
+            or not isinstance(category, str)
+            or not isinstance(challenge_type, str)
+            or not challenge_type
+        ):
+            abort(503)
+        seen_challenge_ids.add(challenge_id)
+        if challenge_type == "hidden":
+            continue
+        challenge_by_id[challenge_id] = {
+            "name": name,
+            "category": category,
+        }
+        if category:
+            category_totals[category] = category_totals.get(category, 0) + 1
+
+    solve_ids = set()
+    recent_solves = []
+    for solve in solves:
+        if not isinstance(solve, dict):
+            abort(503)
+        challenge_id = solve.get("challenge_id")
+        solved_at = solve.get("date")
+        challenge = challenge_by_id.get(challenge_id)
+        if (
+            isinstance(challenge_id, bool)
+            or not isinstance(challenge_id, int)
+            or challenge_id <= 0
+            or challenge_id in solve_ids
+            or not isinstance(solved_at, str)
+        ):
+            abort(503)
+        try:
+            parsed_date = datetime.fromisoformat(solved_at.replace("Z", "+00:00"))
+        except ValueError:
+            abort(503)
+        if parsed_date.tzinfo is None:
+            parsed_date = parsed_date.replace(tzinfo=timezone.utc)
+        solve_ids.add(challenge_id)
+        if challenge is not None:
+            recent_solves.append(
+                {
+                    "challenge_name": challenge["name"],
+                    "category": challenge["category"],
+                    "solved_at": parsed_date.astimezone(timezone.utc).isoformat(),
+                }
+            )
+
+    category_solved = {}
+    for challenge_id in solve_ids:
+        challenge = challenge_by_id.get(challenge_id)
+        if challenge is not None and challenge["category"]:
+            category_solved[challenge["category"]] = (
+                category_solved.get(challenge["category"], 0) + 1
+            )
+
+    recent_solves.sort(key=lambda item: item["solved_at"], reverse=True)
+    successful_submissions = len(solves)
+    return {
+        "solved_challenges": successful_submissions,
+        "submission_count": successful_submissions + fail_count,
+        "successful_submissions": successful_submissions,
+        "available_challenges": len(challenge_by_id),
+        "category_progress": [
+            {
+                "category": category,
+                "solved": category_solved.get(category, 0),
+                "available": available,
+            }
+            for category, available in sorted(
+                category_totals.items(),
+                key=lambda item: item[0].casefold(),
+            )
+        ],
+        "recent_solves": recent_solves[:10],
+    }
+
+
 def _unlock_ctfd_hint(user, challenge_id, hint_id):
     challenge_response = _ctfd_api_request(
         user,
@@ -461,3 +665,9 @@ def load(app):
         if isinstance(hint_id, bool) or not isinstance(hint_id, int) or hint_id <= 0:
             abort(400)
         return _unlock_ctfd_hint(user, challenge_id, hint_id)
+
+    @app.route("/plugins/techgaule/statistics/me", methods=["POST"])
+    @bypass_csrf_protection
+    def techgaule_personal_statistics():
+        user, _ = _integration_challenge_user()
+        return jsonify(_personal_ctfd_statistics(user))

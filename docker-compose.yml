@@ -39,9 +39,14 @@ services:
       CTFD_PUBLIC_URL: ${CTFD_PUBLIC_URL:-http://localhost:8001}
       CTFD_INTERNAL_URL: ${CTFD_INTERNAL_URL:-http://ctfd:8000}
       CTFD_INTEGRATION_SECRET: ${CTFD_INTEGRATION_SECRET:?Set CTFD_INTEGRATION_SECRET in .env}
+      CTFD_ADMIN_TOKEN: ${CTFD_ADMIN_TOKEN:-}
       CTFD_HANDOFF_TTL_SECONDS: ${CTFD_HANDOFF_TTL_SECONDS:-60}
+      CHALLENGE_FLAG_ENCRYPTION_KEY: ${CHALLENGE_FLAG_ENCRYPTION_KEY:-}
+      CHALLENGE_DRAFT_STORAGE_DIR: ${CHALLENGE_DRAFT_STORAGE_DIR:-/var/lib/techgaule/challenge-drafts}
+      ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN:-}
     volumes:
       - avatar-data:/var/lib/techgaule/avatars
+      - challenge-draft-data:/var/lib/techgaule/challenge-drafts
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -171,6 +176,7 @@ volumes:
   postgres-data:
   redis-data:
   avatar-data:
+  challenge-draft-data:
   ctfd-postgres-data:
   ctfd-redis-data:
   ctfd-data:

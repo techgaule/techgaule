@@ -13,6 +13,14 @@ os.environ.setdefault("COOKIE_SECURE", "false")
 os.environ.setdefault("FRONTEND_ORIGIN", "http://localhost:3000")
 os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost:3000")
 os.environ.setdefault("AVATAR_STORAGE_DIR", "/tmp/techgaule-test-avatars")
+os.environ.setdefault(
+    "CHALLENGE_FLAG_ENCRYPTION_KEY",
+    "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+)
+os.environ.setdefault(
+    "CHALLENGE_DRAFT_STORAGE_DIR",
+    "/tmp/techgaule-test-challenge-drafts",
+)
 os.environ.setdefault("CTFD_PUBLIC_URL", "http://localhost:8001")
 os.environ.setdefault("CTFD_INTEGRATION_SECRET", "test-ctfd-integration-secret-with-at-least-32-characters")
 
@@ -44,7 +52,9 @@ class FakeEmailSender:
 
 
 @pytest.fixture
-def api():
+def api(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHALLENGE_DRAFT_STORAGE_DIR", str(tmp_path / "challenge-drafts"))
+    get_settings.cache_clear()
     test_database_url = os.environ.get("TEST_DATABASE_URL")
     admin_engine = None
     test_schema = None
@@ -69,7 +79,14 @@ def api():
 
     with TestingSession() as db:
         role_names = {
-            "platform": ["super_admin", "moderator", "event_manager", "user"],
+            "platform": [
+                "super_admin",
+                "moderator",
+                "event_manager",
+                "user",
+                "challenge_author",
+                "challenge_reviewer",
+            ],
             "organization": ["owner", "admin", "event_manager", "challenge_author", "participant", "member"],
             "team": ["captain", "member", "guest"],
         }
@@ -79,14 +96,27 @@ def api():
                 role = Role(scope=scope, name=name, description="")
                 db.add(role)
                 roles[(scope, name)] = role
-        permission = Permission(key="platform.admin", description="")
-        db.add(permission)
+        permissions = {
+            key: Permission(key=key, description="")
+            for key in ("platform.admin", "challenges.author", "challenges.review", "challenges.publish")
+        }
+        db.add_all(permissions.values())
         db.flush()
-        db.add(
+        grants = [
+            ("super_admin", "platform.admin"),
+            ("super_admin", "challenges.author"),
+            ("super_admin", "challenges.review"),
+            ("super_admin", "challenges.publish"),
+            ("challenge_author", "challenges.author"),
+            ("challenge_reviewer", "challenges.review"),
+            ("moderator", "challenges.review"),
+        ]
+        db.add_all(
             RolePermission(
-                role_id=roles[("platform", "super_admin")].id,
-                permission_id=permission.id,
+                role_id=roles[("platform", role_name)].id,
+                permission_id=permissions[permission_key].id,
             )
+            for role_name, permission_key in grants
         )
         db.commit()
 
@@ -104,6 +134,7 @@ def api():
     with TestClient(app) as client:
         yield client, sender, TestingSession
     app.dependency_overrides.clear()
+    get_settings.cache_clear()
     Base.metadata.drop_all(test_engine)
     test_engine.dispose()
     if admin_engine is not None and test_schema is not None:

@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import datetime
+from enum import Enum
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -62,7 +63,7 @@ class RegistrationRequest(APIModel):
         if self.password != self.confirm_password:
             raise ValueError("Passwords do not match.")
         if not self.accept_terms:
-            raise ValueError("You must accept the Terms and Conditions.")
+            raise ValueError("You must accept the Terms of Service.")
         return self
 
 
@@ -422,6 +423,282 @@ class NotificationResponse(APIModel):
     message: str
     read_at: datetime | None
     created_at: datetime
+
+
+ChallengeCategory = Literal[
+    "Web Security",
+    "Digital Forensics",
+    "Cryptography",
+    "Reverse Engineering",
+    "Binary Exploitation",
+    "Network Security",
+    "OSINT",
+    "Linux and System Security",
+    "Miscellaneous",
+]
+ChallengeDifficulty = Literal["beginner", "easy", "intermediate", "advanced", "expert"]
+
+
+def _validate_challenge_flag(value: str) -> str:
+    value = value.strip()
+    if not value or any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise ValueError("Flag must be non-empty and contain no control characters.")
+    return value
+
+
+class ChallengeDraftCreate(APIModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=80)]
+    short_description: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)
+    ]
+    category: ChallengeCategory
+    difficulty: ChallengeDifficulty
+    description_markdown: Annotated[str, Field(min_length=10, max_length=20000)]
+    learning_objectives: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=160)]
+    ] = Field(min_length=1, max_length=8)
+    prerequisites: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=160)]
+    ] = Field(default_factory=list, max_length=8)
+    challenge_type: Literal["standard"] = "standard"
+    point_value: Annotated[int, Field(ge=1, le=100000)]
+    flag: Annotated[str, Field(min_length=1, max_length=512)]
+
+    @field_validator("flag")
+    @classmethod
+    def validate_flag(cls, value: str) -> str:
+        return _validate_challenge_flag(value)
+
+
+class ChallengeDraftUpdate(APIModel):
+    title: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=3, max_length=80)
+    ] = None
+    short_description: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)
+    ] = None
+    category: ChallengeCategory | None = None
+    difficulty: ChallengeDifficulty | None = None
+    description_markdown: Annotated[str | None, Field(min_length=10, max_length=20000)] = None
+    learning_objectives: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=160)]
+    ] | None = Field(default=None, min_length=1, max_length=8)
+    prerequisites: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=160)]
+    ] | None = Field(default=None, max_length=8)
+    challenge_type: Literal["standard"] | None = None
+    point_value: Annotated[int | None, Field(ge=1, le=100000)] = None
+    flag: Annotated[str | None, Field(min_length=1, max_length=512)] = None
+
+    @field_validator("flag")
+    @classmethod
+    def validate_flag(cls, value: str | None) -> str | None:
+        return _validate_challenge_flag(value) if value is not None else value
+
+    @model_validator(mode="after")
+    def reject_null_changes(self):
+        for field in self.model_fields_set:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null.")
+        if not self.model_fields_set:
+            raise ValueError("At least one challenge field is required.")
+        return self
+
+
+class ChallengeReviewCreate(APIModel):
+    decision: Literal["requested_changes", "approved", "rejected"]
+    comment: Annotated[str, Field(max_length=4000)] = ""
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def require_comment_for_changes(self):
+        if self.decision in {"requested_changes", "rejected"} and not self.comment:
+            raise ValueError("A reviewer comment is required for requested changes or rejection.")
+        return self
+
+
+class ChallengeReviewResponse(APIModel):
+    id: uuid.UUID
+    reviewer_id: uuid.UUID
+    decision: Literal["requested_changes", "approved", "rejected"]
+    comment: str
+    created_at: datetime
+
+
+class ChallengePublishAttemptResponse(APIModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID
+    attempt_number: int
+    outcome: Literal["in_progress", "published", "failed", "outcome_unknown"]
+    error_code: str | None
+    ctfd_challenge_id: int | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class ChallengeAuditEventResponse(APIModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID | None
+    event_type: str
+    created_at: datetime
+
+
+class ChallengeDraftAttachmentResponse(APIModel):
+    id: uuid.UUID
+    original_filename: str
+    media_type: str
+    size_bytes: int
+    sha256: str
+    created_at: datetime
+
+
+class ChallengeDraftResponse(APIModel):
+    id: uuid.UUID
+    title: str
+    short_description: str
+    category: str
+    difficulty: str
+    description_markdown: str
+    description_html: str
+    learning_objectives: list[str]
+    prerequisites: list[str]
+    challenge_type: str
+    point_value: int
+    author_id: uuid.UUID
+    reviewer_id: uuid.UUID | None
+    status: Literal[
+        "draft",
+        "in_review",
+        "changes_requested",
+        "approved",
+        "publishing",
+        "publishing_failed",
+        "reconciliation_required",
+        "published",
+        "archived",
+    ]
+    publish_status: Literal["not_started", "pending", "failed", "published"]
+    publish_error_code: str | None
+    has_flag: bool
+    ctfd_challenge_id: int | None
+    created_at: datetime
+    updated_at: datetime
+    published_at: datetime | None
+    can_edit: bool
+    can_review: bool
+    can_publish: bool
+    can_retry_publish: bool
+    can_recover_publish: bool
+    can_reconcile_publish: bool
+    publish_attempts: list[ChallengePublishAttemptResponse]
+    audit_events: list[ChallengeAuditEventResponse]
+    reviews: list[ChallengeReviewResponse]
+    attachments: list[ChallengeDraftAttachmentResponse]
+
+
+class ChallengeAdminSummary(APIModel):
+    drafts: int
+    pending_reviews: int
+    approved: int
+    publishing: int
+    published: int
+    publishing_failures: int
+    reconciliation_required: int
+    archived: int
+
+
+class ChallengeAdminListResponse(APIModel):
+    items: list[ChallengeDraftResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class CtfdChallengeVerification(APIModel):
+    ctfd_challenge_id: int
+    state: Literal["visible", "hidden", "locked"]
+    verified_at: datetime
+    title: str
+    category: str
+    point_value: int
+
+
+class ChallengePublishReconciliation(APIModel):
+    ctfd_challenge_id: Annotated[int, Field(gt=0)]
+    confirm_unique_match: Literal[True]
+
+
+class ChallengeCapabilities(APIModel):
+    can_author: bool
+    can_review: bool
+    can_publish: bool
+
+
+class CtfdStatisticsStatus(str, Enum):
+    AVAILABLE = "available"
+    STALE = "stale"
+    UNAVAILABLE = "unavailable"
+
+
+class CtfdCategoryCount(APIModel):
+    category: str
+    count: int = Field(ge=0)
+
+
+class CtfdCategoryProgress(APIModel):
+    category: str
+    solved: int = Field(ge=0)
+    available: int = Field(ge=0)
+
+
+class CtfdRecentSolve(APIModel):
+    challenge_name: str
+    category: str
+    solved_at: datetime
+
+
+class CtfdPersonalStatistics(APIModel):
+    solved_challenges: int = Field(ge=0)
+    submission_count: int = Field(ge=0)
+    successful_submissions: int = Field(ge=0)
+    available_challenges: int = Field(ge=0)
+    category_progress: list[CtfdCategoryProgress]
+    recent_solves: list[CtfdRecentSolve]
+
+
+class CtfdPersonalStatisticsResponse(APIModel):
+    status: CtfdStatisticsStatus
+    fetched_at: datetime | None
+    message: str | None
+    statistics: CtfdPersonalStatistics | None
+
+
+class CtfdMostSolvedChallenge(APIModel):
+    challenge_name: str
+    category: str
+    solves: int = Field(ge=0)
+
+
+class CtfdAggregateStatistics(APIModel):
+    published_challenges: int = Field(ge=0)
+    total_submissions: int = Field(ge=0)
+    total_solves: int = Field(ge=0)
+    category_distribution: list[CtfdCategoryCount]
+    difficulty_distribution: list[CtfdCategoryCount]
+    difficulty_metadata_available: bool
+    most_solved_challenges: list[CtfdMostSolvedChallenge]
+    recent_solve_activity_available: bool
+
+
+class CtfdAggregateStatisticsResponse(APIModel):
+    status: CtfdStatisticsStatus
+    fetched_at: datetime | None
+    message: str | None
+    statistics: CtfdAggregateStatistics | None
 
 
 class PaginatedActivityResponse(APIModel):

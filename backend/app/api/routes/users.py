@@ -7,15 +7,16 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import _user_response
-from app.dependencies import get_current_session
+from app.dependencies import CSRF_COOKIE, SESSION_COOKIE, get_current_session
 from app.db import get_db
 from app.dependencies import get_current_user, require_csrf
 from app.models import (
+    AuditLog,
     LearningPath,
     LearningEnrollment,
     LearningModule,
@@ -364,10 +365,12 @@ def mark_all_notifications_read(
 
 @router.get("/me/settings/sessions")
 def active_sessions(
+    response: Response,
     session: UserSession = Depends(get_current_session),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    response.headers["Cache-Control"] = "no-store"
     sessions = db.scalars(
         select(UserSession).where(
             UserSession.user_id == user.id,
@@ -486,11 +489,73 @@ def revoke_session(
     user: User = Depends(get_current_user),
     _: None = Depends(require_csrf),
     db: Session = Depends(get_db),
-) -> dict:
-    target = db.get(UserSession, _uuid(session_id))
-    if target is None or target.user_id != user.id:
+) -> Response:
+    target_id = _uuid(session_id)
+    target = db.scalar(
+        select(UserSession)
+        .where(
+            UserSession.id == target_id,
+            UserSession.user_id == user.id,
+            UserSession.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if target is None:
         raise HTTPException(status_code=404, detail="Session not found.")
-    if target.id != session.id:
-        target.revoked_at = utcnow()
-        db.commit()
-    return {"id": str(target.id), "revoked": target.id != session.id}
+    target.revoked_at = utcnow()
+    db.add(
+        AuditLog(
+            actor_user_id=user.id,
+            event_type="auth.session_revoked",
+            target_id=str(target.id),
+        )
+    )
+    db.commit()
+    if target.id == session.id:
+        settings = get_settings()
+        response.delete_cookie(
+            SESSION_COOKIE,
+            path="/",
+            secure=settings.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+        response.delete_cookie(
+            CSRF_COOKIE,
+            path="/",
+            secure=settings.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post("/me/settings/sessions/revoke-others")
+def revoke_other_sessions(
+    session: UserSession = Depends(get_current_session),
+    user: User = Depends(get_current_user),
+    _: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    now = utcnow()
+    result = db.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == user.id,
+            UserSession.id != session.id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        )
+        .values(revoked_at=now)
+    )
+    revoked_count = max(result.rowcount or 0, 0)
+    db.add(
+        AuditLog(
+            actor_user_id=user.id,
+            event_type="auth.other_sessions_revoked",
+            target_id="other_sessions",
+        )
+    )
+    db.commit()
+    return {"revoked_count": revoked_count}

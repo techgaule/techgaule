@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -570,3 +571,132 @@ class Notification(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     message: Mapped[str] = mapped_column(String(500), nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChallengeDraft(TimestampMixin, Base):
+    __tablename__ = "challenge_drafts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'in_review', 'changes_requested', 'approved', 'publishing', "
+            "'publishing_failed', 'reconciliation_required', 'published', 'archived')",
+            name="ck_challenge_drafts_status",
+        ),
+        CheckConstraint(
+            "challenge_type IN ('standard')",
+            name="ck_challenge_drafts_type",
+        ),
+        CheckConstraint(
+            "difficulty IN ('beginner', 'easy', 'intermediate', 'advanced', 'expert')",
+            name="ck_challenge_drafts_difficulty",
+        ),
+        CheckConstraint("point_value BETWEEN 1 AND 100000", name="ck_challenge_drafts_points"),
+        CheckConstraint(
+            "publish_status IN ('not_started', 'pending', 'failed', 'published')",
+            name="ck_challenge_drafts_publish_status",
+        ),
+        Index("ix_challenge_drafts_status_updated", "status", "updated_at"),
+        Index("ix_challenge_drafts_author_updated", "author_id", "updated_at"),
+        UniqueConstraint("ctfd_challenge_id", name="uq_challenge_drafts_ctfd_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    short_description: Mapped[str] = mapped_column(String(500), nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    difficulty: Mapped[str] = mapped_column(String(24), nullable=False)
+    description_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    learning_objectives: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    prerequisites: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    challenge_type: Mapped[str] = mapped_column(String(32), nullable=False, default="standard")
+    point_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    flag_ciphertext: Mapped[str | None] = mapped_column(Text)
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    publish_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_started"
+    )
+    publish_error_code: Mapped[str | None] = mapped_column(String(80))
+    publish_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ctfd_challenge_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class ChallengeReview(TimestampMixin, Base):
+    __tablename__ = "challenge_reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('requested_changes', 'approved', 'rejected')",
+            name="ck_challenge_reviews_decision",
+        ),
+        Index("ix_challenge_reviews_draft_created", "draft_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("challenge_drafts.id", ondelete="CASCADE"), nullable=False
+    )
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    decision: Mapped[str] = mapped_column(String(24), nullable=False)
+    comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class ChallengePublishAttempt(TimestampMixin, Base):
+    __tablename__ = "challenge_publish_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "attempt_number > 0",
+            name="ck_challenge_publish_attempts_number",
+        ),
+        CheckConstraint(
+            "outcome IN ('in_progress', 'published', 'failed', 'outcome_unknown')",
+            name="ck_challenge_publish_attempts_outcome",
+        ),
+        Index(
+            "ix_challenge_publish_attempts_draft_started",
+            "draft_id",
+            "created_at",
+        ),
+        UniqueConstraint(
+            "draft_id",
+            "attempt_number",
+            name="uq_challenge_publish_attempts_draft_number",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("challenge_drafts.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="in_progress")
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    ctfd_challenge_id: Mapped[int | None] = mapped_column(Integer)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChallengeDraftAttachment(TimestampMixin, Base):
+    __tablename__ = "challenge_draft_attachments"
+    __table_args__ = (
+        Index("ix_challenge_draft_attachments_draft", "draft_id"),
+        UniqueConstraint("storage_key", name="uq_challenge_draft_attachments_storage_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("challenge_drafts.id", ondelete="CASCADE"), nullable=False
+    )
+    storage_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)

@@ -1,3 +1,4 @@
+import secrets
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,54 @@ import techgaule_identity as plugin
 
 
 class CTFdIdentityPluginTests(unittest.TestCase):
+    def test_production_requires_independent_high_entropy_credentials(self):
+        ctfd_secret = secrets.token_hex(32)
+        database_password = secrets.token_hex(32)
+        integration_secret = secrets.token_hex(32)
+        production_environment = {
+            "ENVIRONMENT": "production",
+            "SECRET_KEY": ctfd_secret,
+            "DATABASE_URL": (
+                "postgresql+psycopg2://ctfd:"
+                f"{database_password}@ctfd-postgres:5432/ctfd"
+            ),
+        }
+        with (
+            patch.object(plugin, "API_URL", plugin.TRUSTED_API_URL),
+            patch.object(plugin, "INTEGRATION_SECRET", integration_secret),
+            patch.object(plugin, "RETURN_URL", "https://techgaule.example/ctf"),
+            patch.dict("os.environ", production_environment),
+        ):
+            plugin._validate_config()
+
+        unsafe_values = (
+            "replace-this-with-a-random-64-character-hex-secret",
+            "A" * 64,
+        )
+        for unsafe_value in unsafe_values:
+            with (
+                self.subTest(secret="unsafe"),
+                patch.object(plugin, "API_URL", plugin.TRUSTED_API_URL),
+                patch.object(plugin, "INTEGRATION_SECRET", integration_secret),
+                patch.object(plugin, "RETURN_URL", "https://techgaule.example/ctf"),
+                patch.dict(
+                    "os.environ",
+                    {**production_environment, "SECRET_KEY": unsafe_value},
+                ),
+            ):
+                with self.assertRaises(RuntimeError) as raised:
+                    plugin._validate_config()
+                self.assertNotIn(unsafe_value, str(raised.exception))
+
+        with (
+            patch.object(plugin, "API_URL", plugin.TRUSTED_API_URL),
+            patch.object(plugin, "INTEGRATION_SECRET", ctfd_secret),
+            patch.object(plugin, "RETURN_URL", "https://techgaule.example/ctf"),
+            patch.dict("os.environ", production_environment),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "independently generated"):
+                plugin._validate_config()
+
     def test_backend_url_is_restricted_to_internal_api_service(self):
         with (
             patch.object(plugin, "API_URL", plugin.TRUSTED_API_URL),
@@ -362,6 +411,124 @@ class CTFdIdentityPluginTests(unittest.TestCase):
 
         self.assertEqual(response[1], 400)
         self.assertEqual(response[0].get_json()["error"], "CTFd rejected the request.")
+
+    def test_personal_statistics_use_self_endpoints_and_hide_locked_challenge_details(self):
+        app = Flask(__name__)
+        responses = [
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [
+                        {"id": 11, "name": "Header Hunt", "category": "Web", "type": "standard"},
+                        {"id": 12, "name": "???", "category": "???", "type": "hidden"},
+                    ],
+                },
+            ),
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [
+                        {"challenge_id": 11, "date": "2026-12-01T10:00:00+00:00"},
+                        {"challenge_id": 12, "date": "2026-12-01T09:00:00+00:00"},
+                    ],
+                },
+            ),
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [],
+                    "meta": {"count": 3},
+                },
+            ),
+        ]
+        user = SimpleNamespace(id=42)
+        with app.app_context(), patch.object(
+            plugin,
+            "_ctfd_api_request",
+            side_effect=responses,
+        ) as api_request:
+            result = plugin._personal_ctfd_statistics(user)
+
+        self.assertEqual(
+            [call.args[1:3] for call in api_request.call_args_list],
+            [
+                ("GET", "/api/v1/challenges"),
+                ("GET", "/api/v1/users/me/solves"),
+                ("GET", "/api/v1/users/me/fails"),
+            ],
+        )
+        self.assertEqual(result["solved_challenges"], 2)
+        self.assertEqual(result["submission_count"], 5)
+        self.assertEqual(result["available_challenges"], 1)
+        self.assertEqual(result["category_progress"], [{"category": "Web", "solved": 1, "available": 1}])
+        self.assertEqual(
+            result["recent_solves"],
+            [
+                {
+                    "challenge_name": "Header Hunt",
+                    "category": "Web",
+                    "solved_at": "2026-12-01T10:00:00+00:00",
+                }
+            ],
+        )
+        self.assertNotIn("???", str(result))
+
+    def test_personal_statistics_reject_invalid_upstream_counts(self):
+        app = Flask(__name__)
+        responses = [
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [
+                        {"id": 11, "name": "Header Hunt", "category": "Web", "type": "standard"},
+                    ],
+                },
+            ),
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [],
+                },
+            ),
+            SimpleNamespace(
+                status_code=200,
+                get_json=lambda silent=False: {
+                    "success": True,
+                    "data": [],
+                    "meta": {"count": "many"},
+                },
+            ),
+        ]
+        with app.app_context(), patch.object(
+            plugin,
+            "_ctfd_api_request",
+            side_effect=responses,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                plugin._personal_ctfd_statistics(SimpleNamespace(id=42))
+
+        self.assertEqual(raised.exception.code, 503)
+
+    def test_personal_statistics_fail_safely_when_ctfd_self_api_is_unavailable(self):
+        app = Flask(__name__)
+        unavailable = SimpleNamespace(
+            status_code=503,
+            get_json=lambda silent=False: {"success": False},
+        )
+        with app.app_context(), patch.object(
+            plugin,
+            "_ctfd_api_request",
+            return_value=unavailable,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                plugin._personal_ctfd_statistics(SimpleNamespace(id=42))
+
+        self.assertEqual(raised.exception.code, 503)
 
 
 if __name__ == "__main__":

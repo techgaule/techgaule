@@ -46,5 +46,5 @@ class EmailSender:
                 ) as smtp:
                     smtp.login(settings.smtp_username, settings.smtp_password)
                     smtp.send_message(message)
-        except (OSError, smtplib.SMTPException) as exc:
-            raise EmailDeliveryError("Email provider could not deliver the message.") from exc
+        except (OSError, smtplib.SMTPException):
+            raise EmailDeliveryError("Email provider could not deliver the message.") from None

@@ -2,9 +2,9 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.models import PasswordResetToken, User, UserSession, utcnow
+from app.models import AuditLog, PasswordResetToken, User, UserSession, utcnow
 from app.models import EmailVerificationToken
-from app.security import digest_token, verify_password
+from app.security import digest_token, generate_token, verify_password
 
 from conftest import csrf, register_and_verify, registration_payload
 
@@ -253,3 +253,163 @@ def test_resend_verification_is_generic_and_emits_new_single_use_token(api):
         headers=csrf(client),
         json={"token": latest_token},
     ).status_code == 200
+
+
+def test_email_recovery_cooldowns_keep_responses_generic(api):
+    client, sender, _ = api
+    register_and_verify(client, sender)
+
+    reset_responses = [
+        client.post(
+            "/api/v1/auth/forgot-password",
+            headers=csrf(client),
+            json={"email": "learner@example.com"},
+        )
+        for _ in range(4)
+    ]
+    assert all(response.status_code == 202 for response in reset_responses)
+    assert len({response.json()["message"] for response in reset_responses}) == 1
+    assert sum(subject == "Reset your TechGaule password" for _, subject, _ in sender.messages) == 3
+    unknown_reset = client.post(
+        "/api/v1/auth/forgot-password",
+        headers=csrf(client),
+        json={"email": "unknown@example.com"},
+    )
+    assert unknown_reset.status_code == 202
+    assert unknown_reset.json() == reset_responses[0].json()
+
+    unverified_registration = client.post(
+        "/api/v1/auth/register",
+        headers=csrf(client),
+        json=registration_payload(email="unverified@example.com", username="unverified"),
+    )
+    assert unverified_registration.status_code == 202
+    verification_responses = [
+        client.post(
+            "/api/v1/auth/resend-verification",
+            headers=csrf(client),
+            json={"email": "unverified@example.com"},
+        )
+        for _ in range(4)
+    ]
+    assert all(response.status_code == 202 for response in verification_responses)
+    assert len({response.json()["message"] for response in verification_responses}) == 1
+    assert sum(subject == "Verify your TechGaule email" for _, subject, _ in sender.messages) == 5
+    unknown_verification = client.post(
+        "/api/v1/auth/resend-verification",
+        headers=csrf(client),
+        json={"email": "unknown@example.com"},
+    )
+    assert unknown_verification.status_code == 202
+    assert unknown_verification.json() == verification_responses[0].json()
+
+
+def test_active_sessions_are_scoped_audited_and_individually_revocable(api):
+    client, sender, Session = api
+    register_and_verify(client, sender)
+    with Session() as db:
+        user = db.scalar(select(User).where(User.email == "learner@example.com"))
+        assert user is not None
+        secondary = UserSession(
+            user_id=user.id,
+            token_hash=digest_token(generate_token()),
+            csrf_token_hash=digest_token(generate_token()),
+            expires_at=utcnow() + timedelta(days=1),
+        )
+        outsider = User(username="outsider", email="outsider@example.com", password_hash="unused")
+        db.add(outsider)
+        db.flush()
+        outsider_session = UserSession(
+            user_id=outsider.id,
+            token_hash=digest_token(generate_token()),
+            csrf_token_hash=digest_token(generate_token()),
+            expires_at=utcnow() + timedelta(days=1),
+        )
+        db.add_all([secondary, outsider_session])
+        db.commit()
+        secondary_id = str(secondary.id)
+        outsider_session_id = str(outsider_session.id)
+
+    listed = client.get("/api/v1/users/me/settings/sessions")
+    assert listed.status_code == 200
+    assert listed.headers["cache-control"] == "no-store"
+    sessions = listed.json()["items"]
+    assert len(sessions) == 2
+    current_id = next(item["id"] for item in sessions if item["current"])
+    assert all(item["id"] != outsider_session_id for item in sessions)
+
+    forbidden_target = client.delete(
+        f"/api/v1/users/me/settings/sessions/{outsider_session_id}",
+        headers=csrf(client),
+    )
+    assert forbidden_target.status_code == 404
+    with Session() as db:
+        assert db.get(UserSession, outsider_session.id).revoked_at is None
+
+    revoked = client.delete(
+        f"/api/v1/users/me/settings/sessions/{secondary_id}",
+        headers=csrf(client),
+    )
+    assert revoked.status_code == 204
+    assert [item["id"] for item in client.get("/api/v1/users/me/settings/sessions").json()["items"]] == [
+        current_id
+    ]
+
+    revoke_current = client.delete(
+        f"/api/v1/users/me/settings/sessions/{current_id}",
+        headers=csrf(client),
+    )
+    assert revoke_current.status_code == 204
+    assert client.get("/api/v1/auth/me").status_code == 401
+    with Session() as db:
+        audit_events = db.scalars(
+            select(AuditLog).where(AuditLog.event_type == "auth.session_revoked")
+        ).all()
+        assert {event.target_id for event in audit_events} == {secondary_id, current_id}
+
+
+def test_revoke_other_sessions_preserves_current_session_and_requires_csrf(api):
+    client, sender, Session = api
+    register_and_verify(client, sender)
+    with Session() as db:
+        user = db.scalar(select(User).where(User.email == "learner@example.com"))
+        assert user is not None
+        active = UserSession(
+            user_id=user.id,
+            token_hash=digest_token(generate_token()),
+            csrf_token_hash=digest_token(generate_token()),
+            expires_at=utcnow() + timedelta(days=1),
+        )
+        expired = UserSession(
+            user_id=user.id,
+            token_hash=digest_token(generate_token()),
+            csrf_token_hash=digest_token(generate_token()),
+            expires_at=utcnow() - timedelta(minutes=1),
+        )
+        already_revoked = UserSession(
+            user_id=user.id,
+            token_hash=digest_token(generate_token()),
+            csrf_token_hash=digest_token(generate_token()),
+            expires_at=utcnow() + timedelta(days=1),
+            revoked_at=utcnow(),
+        )
+        db.add_all([active, expired, already_revoked])
+        db.commit()
+        active_id = active.id
+
+    endpoint = "/api/v1/users/me/settings/sessions/revoke-others"
+    assert client.post(endpoint).status_code == 403
+    response = client.post(endpoint, headers=csrf(client))
+    assert response.status_code == 200
+    assert response.json() == {"revoked_count": 1}
+    remaining = client.get("/api/v1/users/me/settings/sessions").json()["items"]
+    assert len(remaining) == 1
+    assert remaining[0]["current"] is True
+    with Session() as db:
+        assert db.get(UserSession, active_id).revoked_at is not None
+        assert db.get(UserSession, expired.id).revoked_at is None
+        audit = db.scalar(
+            select(AuditLog).where(AuditLog.event_type == "auth.other_sessions_revoked")
+        )
+        assert audit is not None
+        assert audit.target_id == "other_sessions"

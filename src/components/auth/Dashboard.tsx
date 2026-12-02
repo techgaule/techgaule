@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiUser, apiRequest } from "@/lib/api";
+import { ApiError, ApiUser, apiRequest } from "@/lib/api";
 
 type DashboardPayload = {
   user: ApiUser;
@@ -52,6 +52,197 @@ type Notification = {
 };
 
 type Alert = { kind: "error" | "success"; text: string };
+type ActiveSession = {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  current: boolean;
+};
+
+type StatisticsStatus = "available" | "stale" | "unavailable";
+type StatisticsResponse<T> = {
+  status: StatisticsStatus;
+  fetched_at: string | null;
+  message: string | null;
+  statistics: T | null;
+};
+type CategoryCount = { category: string; count: number };
+type PersonalStatistics = {
+  solved_challenges: number;
+  submission_count: number;
+  successful_submissions: number;
+  available_challenges: number;
+  category_progress: { category: string; solved: number; available: number }[];
+  recent_solves: { challenge_name: string; category: string; solved_at: string }[];
+};
+type AggregateStatistics = {
+  published_challenges: number;
+  total_submissions: number;
+  total_solves: number;
+  category_distribution: CategoryCount[];
+  difficulty_distribution: CategoryCount[];
+  difficulty_metadata_available: boolean;
+  most_solved_challenges: { challenge_name: string; category: string; solves: number }[];
+  recent_solve_activity_available: boolean;
+};
+
+function StatisticsStatusNote({
+  result,
+}: {
+  result: StatisticsResponse<unknown>;
+}) {
+  if (result.status === "stale") {
+    return <p className="statistics-status statistics-status-stale" role="status">{result.message || "Showing cached statistics."}</p>;
+  }
+  if (result.status === "unavailable") {
+    return <p className="statistics-status" role="status">{result.message || "Statistics are unavailable."}</p>;
+  }
+  return result.fetched_at ? (
+    <p className="statistics-updated">Updated {new Date(result.fetched_at).toLocaleString()}</p>
+  ) : null;
+}
+
+function StatisticsDashboard() {
+  const [personal, setPersonal] = useState<StatisticsResponse<PersonalStatistics> | null>(null);
+  const [aggregate, setAggregate] = useState<StatisticsResponse<AggregateStatistics> | null>(null);
+  const [personalError, setPersonalError] = useState("");
+  const [aggregateDenied, setAggregateDenied] = useState(false);
+  const [aggregateError, setAggregateError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiRequest<StatisticsResponse<PersonalStatistics>>("/ctfd/statistics/me")
+        .then((result) => {
+          if (active) setPersonal(result);
+        })
+        .catch(() => {
+          if (active) setPersonalError("Personal CTF statistics could not be loaded.");
+        }),
+      apiRequest<StatisticsResponse<AggregateStatistics>>("/ctfd/statistics/admin")
+        .then((result) => {
+          if (active) setAggregate(result);
+        })
+        .catch((error: unknown) => {
+          if (!active) return;
+          if (error instanceof ApiError && error.status === 403) {
+            setAggregateDenied(true);
+          } else {
+            setAggregateError("Platform statistics are temporarily unavailable.");
+          }
+        }),
+    ]).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const personalStats = personal?.statistics;
+  const aggregateStats = aggregate?.statistics;
+
+  return (
+    <section className="ctf-statistics" aria-labelledby="ctf-statistics-title">
+      <header className="account-panel">
+        <div className="account-panel-heading">
+          <div>
+            <p className="eyebrow">CTFd practice</p>
+            <h2 id="ctf-statistics-title">Statistics dashboard</h2>
+            <p>Your progress and verified platform-wide challenge statistics.</p>
+          </div>
+        </div>
+      </header>
+      {loading ? <p className="auth-loading" role="status">Loading CTF statistics…</p> : null}
+      {personalError ? <p className="auth-alert auth-alert-error" role="alert">{personalError}</p> : null}
+      {personal ? <StatisticsStatusNote result={personal} /> : null}
+
+      <section className="account-stats" aria-label="Personal CTF statistics">
+        {[
+          ["Challenges solved", personalStats?.solved_challenges],
+          ["Submissions", personalStats?.submission_count],
+          ["Successful submissions", personalStats?.successful_submissions],
+        ].map(([label, value]) => (
+          <article className="account-stat" key={label as string}>
+            <span>{label}</span>
+            <strong>{typeof value === "number" ? value : personal ? "Unavailable" : "—"}</strong>
+          </article>
+        ))}
+      </section>
+
+      {personalStats ? (
+        <>
+          <section className="account-panel">
+            <div className="account-panel-heading"><div><h2>Progress by category</h2><p>{personalStats.available_challenges} currently available challenges</p></div></div>
+            {personalStats.category_progress.length ? (
+              <div className="statistics-breakdown">
+                {personalStats.category_progress.map((item) => (
+                  <div className="statistics-breakdown-row" key={item.category}>
+                    <span>{item.category}</span>
+                    <div className="statistics-bar" role="img" aria-label={`${item.solved} of ${item.available} solved`}>
+                      <span style={{ width: `${item.available ? Math.min(100, (item.solved / item.available) * 100) : 0}%` }} />
+                    </div>
+                    <strong>{item.solved}/{item.available}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="account-muted">No categorized challenges are available yet.</p>}
+          </section>
+          <section className="account-panel">
+            <div className="account-panel-heading"><div><h2>Recent solves</h2><p>Your latest successful submissions</p></div></div>
+            {personalStats.recent_solves.length ? (
+              <div className="dashboard-timeline">
+                {personalStats.recent_solves.map((solve, index) => (
+                  <article key={`${solve.solved_at}-${solve.challenge_name}-${index}`}>
+                    <strong>{solve.challenge_name} <span className="account-muted">· {solve.category}</span></strong>
+                    <time dateTime={solve.solved_at}>{new Date(solve.solved_at).toLocaleString()}</time>
+                  </article>
+                ))}
+              </div>
+            ) : <p className="account-muted">No solves recorded yet.</p>}
+          </section>
+        </>
+      ) : !loading && personal?.status === "unavailable" ? (
+        <section className="account-panel"><p className="account-muted">Link your CTF practice account to see category progress and solve activity.</p></section>
+      ) : null}
+
+      {aggregateDenied ? (
+        <section className="account-panel"><h2>Platform statistics</h2><p className="account-muted">Platform-wide statistics are available to administrators only.</p></section>
+      ) : null}
+      {aggregateError ? <p className="auth-alert auth-alert-error" role="alert">{aggregateError}</p> : null}
+      {aggregate ? <StatisticsStatusNote result={aggregate} /> : null}
+      {aggregateStats ? (
+        <>
+          <section className="account-stats" aria-label="Platform CTF statistics">
+            {[
+              ["Published challenges", aggregateStats.published_challenges],
+              ["Total submissions", aggregateStats.total_submissions],
+              ["Total solves", aggregateStats.total_solves],
+            ].map(([label, value]) => (
+              <article className="account-stat" key={label as string}><span>{label}</span><strong>{value}</strong></article>
+            ))}
+          </section>
+          <section className="account-panel">
+            <div className="account-panel-heading"><div><h2>Challenge distribution</h2><p>Visible published challenges only</p></div></div>
+            <div className="statistics-columns">
+              <div><h3>Categories</h3>{aggregateStats.category_distribution.length ? aggregateStats.category_distribution.map((item) => <p key={item.category}>{item.category}<strong>{item.count}</strong></p>) : <p className="account-muted">No published challenges.</p>}</div>
+              <div><h3>Difficulty</h3>{aggregateStats.difficulty_metadata_available ? aggregateStats.difficulty_distribution.map((item) => <p key={item.category}>{item.category}<strong>{item.count}</strong></p>) : <p className="account-muted">Difficulty metadata is unavailable.</p>}</div>
+            </div>
+          </section>
+          <section className="account-panel">
+            <div className="account-panel-heading"><div><h2>Most solved</h2><p>Top challenges among currently visible content</p></div></div>
+            {aggregateStats.most_solved_challenges.length ? aggregateStats.most_solved_challenges.map((item) => (
+              <article className="statistics-ranking-row" key={`${item.challenge_name}-${item.category}`}>
+                <div><strong>{item.challenge_name}</strong><span>{item.category}</span></div><strong>{item.solves} solves</strong>
+              </article>
+            )) : <p className="account-muted">No published challenges have been solved yet.</p>}
+          </section>
+        </>
+      ) : null}
+    </section>
+  );
+}
 
 function DashboardHeader({ user, onLogout }: { user: ApiUser; onLogout: () => void }) {
   return (
@@ -164,6 +355,7 @@ export default function Dashboard() {
             {[
               ["overview", "Overview"],
               ["learning", "Learning Paths"],
+              ["ctf-statistics", "CTF Statistics"],
               ["activity", "Activity History"],
               ["notifications", "Notifications"],
             ].map(([id, label]) => (
@@ -174,6 +366,7 @@ export default function Dashboard() {
             <Link href="/profile">My Profile</Link>
             <Link href="/profile">Account &amp; Security</Link>
             <Link href="/organizations">Organizations &amp; Teams</Link>
+            <Link href="/challenge-management">Challenge Studio</Link>
           </nav>
           <button className="dashboard-sidebar-logout" type="button" onClick={() => void logout()} disabled={busy}>Logout</button>
         </aside>
@@ -223,6 +416,7 @@ export default function Dashboard() {
               </div>
             </section>
           ) : null}
+          {activeSection === "ctf-statistics" ? <StatisticsDashboard /> : null}
           {activeSection === "activity" ? (
             <section className="account-panel"><div className="account-panel-heading"><div><h2>Activity history</h2><p>Recent account and learning events.</p></div></div>
               {activities.length ? <div className="dashboard-timeline">{activities.map((item) => <article key={item.id}><strong>{item.description}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></article>)}</div> : <p className="account-muted">No activity yet.</p>}
@@ -245,9 +439,19 @@ export function ProfileSettings() {
   const router = useRouter();
   const [user, setUser] = useState<ApiUser | null>(null);
   const [alert, setAlert] = useState<Alert | null>(null);
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState("");
+  const [sessionBusy, setSessionBusy] = useState(false);
   const [profile, setProfile] = useState({ username: "", full_name: "", country: "", biography: "", website: "", github_url: "", linkedin_url: "", profile_picture_url: "" });
   const [password, setPassword] = useState({ current_password: "", new_password: "", confirm_password: "" });
   const [busy, setBusy] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    const response = await apiRequest<{ items: ActiveSession[] }>("/users/me/settings/sessions");
+    setSessions(response.items);
+    setSessionsError("");
+  }, []);
 
   useEffect(() => {
     apiRequest<ApiUser>("/auth/me")
@@ -265,6 +469,13 @@ export function ProfileSettings() {
         });
       })
       .catch(() => router.replace("/login?next=/profile"));
+    void apiRequest<{ items: ActiveSession[] }>("/users/me/settings/sessions")
+      .then((response) => {
+        setSessions(response.items);
+        setSessionsError("");
+      })
+      .catch(() => setSessionsError("Active sessions could not be loaded. Please try again."))
+      .finally(() => setSessionsLoading(false));
   }, [router]);
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
@@ -335,10 +546,55 @@ export function ProfileSettings() {
       });
       setPassword({ current_password: "", new_password: "", confirm_password: "" });
       setAlert({ kind: "success", text: "Password changed. Your other sessions have been signed out." });
+      try {
+        await loadSessions();
+      } catch {
+        setSessionsError("Active sessions could not be refreshed.");
+      }
     } catch (reason) {
       setAlert({ kind: "error", text: reason instanceof Error ? reason.message : "Password update failed." });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function revokeSession(sessionId: string) {
+    setSessionBusy(true);
+    setSessionsError("");
+    try {
+      const current = sessions.find((session) => session.id === sessionId)?.current ?? false;
+      await apiRequest<void>(`/users/me/settings/sessions/${sessionId}`, { method: "DELETE" });
+      setSessions((active) => active.filter((session) => session.id !== sessionId));
+      if (current) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      setAlert({ kind: "success", text: "The selected session has been revoked." });
+    } catch (reason) {
+      setSessionsError(reason instanceof Error ? reason.message : "The session could not be revoked.");
+    } finally {
+      setSessionBusy(false);
+    }
+  }
+
+  async function revokeOtherSessions() {
+    setSessionBusy(true);
+    setSessionsError("");
+    try {
+      const result = await apiRequest<{ revoked_count: number }>(
+        "/users/me/settings/sessions/revoke-others",
+        { method: "POST" },
+      );
+      setSessions((active) => active.filter((session) => session.current));
+      setAlert({
+        kind: "success",
+        text: `${result.revoked_count} other session${result.revoked_count === 1 ? "" : "s"} revoked.`,
+      });
+    } catch (reason) {
+      setSessionsError(reason instanceof Error ? reason.message : "Other sessions could not be revoked.");
+    } finally {
+      setSessionBusy(false);
     }
   }
 
@@ -386,6 +642,61 @@ export function ProfileSettings() {
             <label className="auth-field" htmlFor="confirm-new-password"><span>Confirm new password</span><input id="confirm-new-password" type="password" autoComplete="new-password" value={password.confirm_password} onChange={(event) => setPassword({ ...password, confirm_password: event.target.value })} minLength={12} maxLength={128} required /></label>
             <button className="button button-secondary" type="submit" disabled={busy}>Change password</button>
           </form>
+        </section>
+        <section className="account-panel" aria-labelledby="active-sessions-title">
+          <div className="account-panel-heading">
+            <div>
+              <h2 id="active-sessions-title">Active sessions</h2>
+              <p>Review and sign out sessions connected to your account.</p>
+            </div>
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => void revokeOtherSessions()}
+              disabled={sessionBusy || sessionsLoading || !sessions.some((session) => !session.current)}
+            >
+              Sign out other sessions
+            </button>
+          </div>
+          <p className="account-muted">
+            This list shows when each session started and expires; it does not identify a device or location.
+          </p>
+          {sessionsLoading ? <p className="auth-loading" role="status">Loading active sessions…</p> : null}
+          {sessionsError ? <p className="auth-alert auth-alert-error" role="alert">{sessionsError}</p> : null}
+          {!sessionsLoading && !sessionsError && sessions.length === 0 ? (
+            <p className="account-muted">No active sessions were found.</p>
+          ) : null}
+          {sessions.length ? (
+            <ul className="active-session-list">
+              {sessions.map((session) => (
+                <li className="active-session-row" key={session.id}>
+                  <div>
+                    <strong>{session.current ? "This session" : "Other session"}</strong>
+                    <p>
+                      Started{" "}
+                      <time dateTime={session.created_at}>
+                        {new Date(session.created_at).toLocaleString()}
+                      </time>
+                    </p>
+                    <p>
+                      Expires{" "}
+                      <time dateTime={session.expires_at}>
+                        {new Date(session.expires_at).toLocaleString()}
+                      </time>
+                    </p>
+                  </div>
+                  <button
+                    className="button button-secondary"
+                    type="button"
+                    onClick={() => void revokeSession(session.id)}
+                    disabled={sessionBusy || sessionsLoading}
+                  >
+                    {session.current ? "Sign out this session" : "Revoke"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </section>
       </div>
     </main>

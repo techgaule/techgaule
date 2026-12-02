@@ -49,11 +49,14 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 LOGIN_LIMIT = 5
 LOGIN_WINDOW = timedelta(minutes=15)
-RESET_LIMIT = 3
 RESET_WINDOW = timedelta(hours=1)
+EMAIL_ACTION_LIMIT = 3
+EMAIL_ACTION_IP_LIMIT = 10
 TOKEN_TTL = timedelta(hours=24)
 DUMMY_PASSWORD_HASH = hash_password("invalid-login-dummy-password")
 REGISTRATION_MESSAGE = "If registration can proceed, check your email for next steps."
+PASSWORD_RESET_MESSAGE = "If an account matches that email, password reset instructions will be sent."
+VERIFICATION_MESSAGE = "If verification is needed, an email will be sent."
 
 
 def get_email_sender() -> EmailSender:
@@ -111,6 +114,57 @@ def _is_limited(
         )
     )
     return int(count or 0) >= limit
+
+
+def _email_action_global_hash(action: str) -> str:
+    return digest_token(f"global-email-action:{action}")
+
+
+def _email_action_is_limited(
+    db: Session,
+    *,
+    action: str,
+    email: str,
+    client_hash: str,
+) -> bool:
+    return _is_limited(
+        db,
+        action=f"{action}_account",
+        identifier=email,
+        client_hash=_email_action_global_hash(action),
+        limit=EMAIL_ACTION_LIMIT,
+        window=RESET_WINDOW,
+    ) or _is_limited(
+        db,
+        action=f"{action}_ip",
+        identifier="all",
+        client_hash=client_hash,
+        limit=EMAIL_ACTION_IP_LIMIT,
+        window=RESET_WINDOW,
+    )
+
+
+def _record_email_action_attempt(
+    db: Session,
+    *,
+    action: str,
+    email: str,
+    client_hash: str,
+) -> None:
+    _record_attempt(
+        db,
+        action=f"{action}_account",
+        identifier=email,
+        client_hash=_email_action_global_hash(action),
+        succeeded=False,
+    )
+    _record_attempt(
+        db,
+        action=f"{action}_ip",
+        identifier="all",
+        client_hash=client_hash,
+        succeeded=False,
+    )
 
 
 def _user_response(db: Session, user: User) -> UserResponse:
@@ -172,7 +226,7 @@ def _send_registration_verification_email(
             token=token,
         )
     except EmailDeliveryError:
-        logger.exception("Registration verification email could not be delivered.")
+        logger.warning("Registration verification email could not be delivered.")
 
 
 def _new_session(db: Session, user: User) -> tuple[str, str, UserSession]:
@@ -244,14 +298,30 @@ def register(
 ) -> RegistrationResponse:
     email = str(payload.email).strip().lower()
     username = payload.username.strip().lower()
-    password_hash = hash_password(payload.password)
+    client_hash = _client_hash(request)
     role = db.scalar(select(Role).where(Role.scope == "platform", Role.name == "user"))
     if role is None:
         raise HTTPException(status_code=503, detail="Authentication roles are not initialized.")
 
-    if db.scalar(select(User.id).where((User.email == email) | (User.username == username))):
+    if _email_action_is_limited(
+        db,
+        action="registration",
+        email=email,
+        client_hash=client_hash,
+    ):
         return RegistrationResponse(message=REGISTRATION_MESSAGE)
 
+    if db.scalar(select(User.id).where((User.email == email) | (User.username == username))):
+        _record_email_action_attempt(
+            db,
+            action="registration",
+            email=email,
+            client_hash=client_hash,
+        )
+        db.commit()
+        return RegistrationResponse(message=REGISTRATION_MESSAGE)
+
+    password_hash = hash_password(payload.password)
     user = User(username=username, email=email, password_hash=password_hash)
     db.add(user)
     db.flush()
@@ -278,11 +348,24 @@ def register(
         title="Welcome to TechGaule",
         message="Your account is ready. Verify your email and begin learning.",
     ))
+    _record_email_action_attempt(
+        db,
+        action="registration",
+        email=email,
+        client_hash=client_hash,
+    )
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         logger.info("Registration ignored because a unique identifier already exists.")
+        _record_email_action_attempt(
+            db,
+            action="registration",
+            email=email,
+            client_hash=client_hash,
+        )
+        db.commit()
         return RegistrationResponse(message=REGISTRATION_MESSAGE)
 
     background_tasks.add_task(
@@ -376,16 +459,14 @@ def forgot_password(
     sender: EmailSender = Depends(get_email_sender),
 ) -> dict[str, str]:
     client_hash = _client_hash(request)
-    email = str(payload.email).lower()
-    if _is_limited(
+    email = str(payload.email).strip().lower()
+    if _email_action_is_limited(
         db,
         action="password_reset",
-        identifier=client_hash,
+        email=email,
         client_hash=client_hash,
-        limit=RESET_LIMIT,
-        window=RESET_WINDOW,
     ):
-        raise HTTPException(status_code=429, detail="Please wait before trying again.")
+        return {"message": PASSWORD_RESET_MESSAGE}
 
     user = db.scalar(select(User).where(User.email == email, User.status == "active"))
     if user:
@@ -412,25 +493,23 @@ def forgot_password(
         except EmailDeliveryError:
             db.rollback()
             logger.warning("Password reset email delivery is unavailable.")
-            _record_attempt(
+            _record_email_action_attempt(
                 db,
                 action="password_reset",
-                identifier=client_hash,
+                email=email,
                 client_hash=client_hash,
-                succeeded=False,
             )
             db.commit()
-            return {"message": "If an account matches that email, password reset instructions will be sent."}
+            return {"message": PASSWORD_RESET_MESSAGE}
         db.add(AuditLog(actor_user_id=user.id, event_type="auth.password_reset_requested"))
-    _record_attempt(
+    _record_email_action_attempt(
         db,
         action="password_reset",
-        identifier=client_hash,
+        email=email,
         client_hash=client_hash,
-        succeeded=False,
     )
     db.commit()
-    return {"message": "If an account matches that email, password reset instructions will be sent."}
+    return {"message": PASSWORD_RESET_MESSAGE}
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
@@ -519,27 +598,24 @@ def resend_verification(
     sender: EmailSender = Depends(get_email_sender),
 ) -> dict[str, str]:
     client_hash = _client_hash(request)
-    email = str(payload.email).lower()
-    if _is_limited(
+    email = str(payload.email).strip().lower()
+    if _email_action_is_limited(
         db,
         action="email_verification",
-        identifier=email,
+        email=email,
         client_hash=client_hash,
-        limit=3,
-        window=RESET_WINDOW,
     ):
-        raise HTTPException(status_code=429, detail="Please wait before requesting another verification email.")
+        return {"message": VERIFICATION_MESSAGE}
     user = db.scalar(select(User).where(User.email == email, User.status == "active"))
     if user is None or user.email_verified_at is not None:
-        _record_attempt(
+        _record_email_action_attempt(
             db,
             action="email_verification",
-            identifier=email,
+            email=email,
             client_hash=client_hash,
-            succeeded=False,
         )
         db.commit()
-        return {"message": "If verification is needed, an email will be sent."}
+        return {"message": VERIFICATION_MESSAGE}
 
     db.query(EmailVerificationToken).filter(
         EmailVerificationToken.user_id == user.id,
@@ -564,24 +640,22 @@ def resend_verification(
     except EmailDeliveryError:
         db.rollback()
         logger.warning("Verification email delivery is unavailable.")
-        _record_attempt(
+        _record_email_action_attempt(
             db,
             action="email_verification",
-            identifier=email,
+            email=email,
             client_hash=client_hash,
-            succeeded=False,
         )
         db.commit()
-        return {"message": "If verification is needed, an email will be sent."}
-    _record_attempt(
+        return {"message": VERIFICATION_MESSAGE}
+    _record_email_action_attempt(
         db,
         action="email_verification",
-        identifier=email,
+        email=email,
         client_hash=client_hash,
-        succeeded=False,
     )
     db.commit()
-    return {"message": "If verification is needed, an email will be sent."}
+    return {"message": VERIFICATION_MESSAGE}
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)

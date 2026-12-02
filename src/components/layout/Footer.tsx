@@ -68,6 +68,10 @@ export default function Footer() {
 
         <div className="footer-bottom">
           <p>© TechGaule. All rights reserved. Learn with curiosity.</p>
+          <nav className="footer-legal-links" aria-label="Legal information">
+            <Link href="/terms">Terms of Service</Link>
+            <Link href="/privacy">Privacy Policy</Link>
+          </nav>
           <p className="footer-location">
             <MapPin aria-hidden="true" />
             Nepal, open to the world

@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,21 +22,30 @@ from app.models import (
     CtfdUserMapping,
     Organization,
     OrganizationMember,
+    Permission,
     Role,
+    RolePermission,
     Team,
     TeamMember,
     User,
+    UserRole,
     utcnow,
 )
 from app.schemas import (
+    CtfdAggregateStatistics,
+    CtfdAggregateStatisticsResponse,
     CtfdAttemptRequest,
     CtfdAttemptResponse,
+    CtfdCategoryCount,
     CtfdChallengeDetail,
     CtfdChallengeFile,
     CtfdChallengeHint,
     CtfdChallengePage,
     CtfdChallengeSummary,
     CtfdHintResponse,
+    CtfdPersonalStatistics,
+    CtfdPersonalStatisticsResponse,
+    CtfdStatisticsStatus,
 )
 from app.schemas import (
     CtfdConsumeRequest,
@@ -49,19 +59,31 @@ from app.schemas import (
     CtfdTeamsResponse,
 )
 from app.services.ctfd import CtfdIntegrationClient
+from app.services.ctfd_publisher import CtfdAdminClient
+from app.services.ctfd_statistics import (
+    admin_statistics_cache,
+    personal_statistics_cache,
+)
 from app.security import digest_token, generate_token
 
 router = APIRouter(prefix="/ctfd", tags=["CTFd integration"])
 MAX_HANDOFFS_PER_WINDOW = 10
 HANDOFF_WINDOW = timedelta(minutes=10)
 DIFFICULTY_TAG_PREFIX = "difficulty:"
-SUPPORTED_DIFFICULTIES = {"beginner", "easy", "medium", "hard", "expert"}
+SUPPORTED_DIFFICULTIES = {"beginner", "easy", "intermediate", "advanced", "expert"}
+LEGACY_DIFFICULTY_TAGS = {"medium": "intermediate", "hard": "advanced"}
 
 
 def get_ctfd_client(
     settings: Settings = Depends(get_settings),
 ) -> CtfdIntegrationClient:
     return CtfdIntegrationClient(settings)
+
+
+def get_ctfd_admin_client(
+    settings: Settings = Depends(get_settings),
+) -> CtfdAdminClient:
+    return CtfdAdminClient(settings)
 
 
 def _challenge_identity(
@@ -115,9 +137,182 @@ def _challenge_difficulty(challenge: dict, tags: list[str]) -> str | None:
     for tag in tags:
         if tag.lower().startswith(DIFFICULTY_TAG_PREFIX):
             candidate = tag[len(DIFFICULTY_TAG_PREFIX):].strip().lower()
+            candidate = LEGACY_DIFFICULTY_TAGS.get(candidate, candidate)
             if candidate in SUPPORTED_DIFFICULTIES:
                 return candidate.title()
     return None
+
+
+def _validate_personal_statistics(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid personal statistics.",
+        )
+    try:
+        stats = CtfdPersonalStatistics.model_validate(value)
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid personal statistics.",
+        ) from error
+    return stats.model_dump(mode="json")
+
+
+def _load_personal_statistics(
+    client: CtfdIntegrationClient,
+    identity: dict[str, int],
+) -> dict:
+    raw = client.request_json(
+        "/plugins/techgaule/statistics/me",
+        identity,
+    )
+    return _validate_personal_statistics(raw)
+
+
+def _ctfd_admin_statistics(client: CtfdAdminClient) -> dict:
+    challenge_rows = client.get_json("/api/v1/challenges?view=admin")
+    solve_rows = client.get_json("/api/v1/statistics/challenges/solves")
+    submission_type_counts = client.get_json("/api/v1/statistics/submissions/type")
+
+    if not isinstance(challenge_rows, list):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid challenge statistics.",
+        )
+    visible_challenges: dict[int, dict[str, str | None]] = {}
+    categories: dict[str, int] = {}
+    difficulties: dict[str, int] = {}
+    seen_challenge_ids: set[int] = set()
+    try:
+        for item in challenge_rows:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid challenge.")
+            challenge_id = item.get("id")
+            state = item.get("state")
+            name = item.get("name")
+            category = item.get("category")
+            if (
+                isinstance(challenge_id, bool)
+                or not isinstance(challenge_id, int)
+                or challenge_id <= 0
+                or challenge_id in seen_challenge_ids
+                or state not in {"visible", "hidden", "locked"}
+                or not isinstance(name, str)
+                or not name
+                or not isinstance(category, str)
+            ):
+                raise ValueError("Invalid challenge.")
+            seen_challenge_ids.add(challenge_id)
+            tags = _ctfd_tags(item.get("tags", []))
+            if state != "visible":
+                continue
+            visible_challenges[challenge_id] = {
+                "name": name,
+                "category": category,
+                "difficulty": _challenge_difficulty(item, tags),
+            }
+            if category:
+                categories[category] = categories.get(category, 0) + 1
+            difficulty = visible_challenges[challenge_id]["difficulty"]
+            if difficulty:
+                difficulties[difficulty] = difficulties.get(difficulty, 0) + 1
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid challenge statistics.",
+        ) from error
+
+    if not isinstance(solve_rows, list):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid solve statistics.",
+        )
+    solve_counts: dict[int, int] = {}
+    try:
+        for item in solve_rows:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid solve statistics.")
+            challenge_id = item.get("id")
+            solves = item.get("solves")
+            name = item.get("name")
+            if (
+                isinstance(challenge_id, bool)
+                or not isinstance(challenge_id, int)
+                or challenge_id <= 0
+                or isinstance(solves, bool)
+                or not isinstance(solves, int)
+                or solves < 0
+                or not isinstance(name, str)
+            ):
+                raise ValueError("Invalid solve statistics.")
+            if challenge_id in solve_counts:
+                raise ValueError("Duplicate solve statistics.")
+            if challenge_id in visible_challenges:
+                solve_counts[challenge_id] = solves
+    except (TypeError, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid solve statistics.",
+        ) from error
+
+    if not isinstance(submission_type_counts, dict) or any(
+        not isinstance(kind, str)
+        or isinstance(count, bool)
+        or not isinstance(count, int)
+        or count < 0
+        for kind, count in submission_type_counts.items()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd returned invalid submission statistics.",
+        )
+
+    ranked = sorted(
+        (
+            {
+                "challenge_name": challenge["name"],
+                "category": challenge["category"],
+                "solves": solve_counts.get(challenge_id, 0),
+            }
+            for challenge_id, challenge in visible_challenges.items()
+            if solve_counts.get(challenge_id, 0) > 0
+        ),
+        key=lambda item: (-item["solves"], item["challenge_name"].casefold()),
+    )[:5]
+    return CtfdAggregateStatistics(
+        published_challenges=len(visible_challenges),
+        total_submissions=sum(submission_type_counts.values()),
+        total_solves=sum(solve_counts.values()),
+        category_distribution=[
+            CtfdCategoryCount(category=key, count=value)
+            for key, value in sorted(categories.items(), key=lambda item: item[0].casefold())
+        ],
+        difficulty_distribution=[
+            CtfdCategoryCount(category=key, count=value)
+            for key, value in sorted(difficulties.items(), key=lambda item: item[0].casefold())
+        ],
+        difficulty_metadata_available=bool(difficulties),
+        most_solved_challenges=ranked,
+        recent_solve_activity_available=False,
+    ).model_dump(mode="json")
+
+
+def _has_platform_admin_permission(db: Session, user_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(Permission.id)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .join(Role, Role.id == RolePermission.role_id)
+            .join(UserRole, UserRole.role_id == Role.id)
+            .where(
+                UserRole.user_id == user_id,
+                Role.scope == "platform",
+                Permission.key == "platform.admin",
+            )
+        )
+        is not None
+    )
 
 
 def _challenge_summary(value: object) -> CtfdChallengeSummary:
@@ -247,6 +442,73 @@ def list_ctfd_challenges(
         pages=pages,
         categories=categories,
         difficulties=difficulties,
+    )
+
+
+@router.get(
+    "/statistics/me",
+    response_model=CtfdPersonalStatisticsResponse,
+)
+def personal_ctfd_statistics(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    client: CtfdIntegrationClient = Depends(get_ctfd_client),
+) -> CtfdPersonalStatisticsResponse:
+    try:
+        identity = _challenge_identity(user, db)
+    except HTTPException as error:
+        if error.status_code != status.HTTP_409_CONFLICT:
+            raise
+        return CtfdPersonalStatisticsResponse(
+            status=CtfdStatisticsStatus.UNAVAILABLE,
+            fetched_at=None,
+            message="Open CTF practice and link your account to view personal statistics.",
+            statistics=None,
+        )
+
+    cached = personal_statistics_cache.get_or_load(
+        f"user:{user.id}:{identity['ctfd_user_id']}:{identity['ctfd_team_id']}",
+        lambda: _load_personal_statistics(client, identity),
+    )
+    return CtfdPersonalStatisticsResponse(
+        status=CtfdStatisticsStatus.STALE if cached.stale else CtfdStatisticsStatus.AVAILABLE,
+        fetched_at=datetime.fromtimestamp(cached.fetched_at, timezone.utc),
+        message=(
+            "CTFd is temporarily unavailable; showing recently cached statistics."
+            if cached.stale
+            else None
+        ),
+        statistics=CtfdPersonalStatistics.model_validate(cached.value),
+    )
+
+
+@router.get(
+    "/statistics/admin",
+    response_model=CtfdAggregateStatisticsResponse,
+)
+def aggregate_ctfd_statistics(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    client: CtfdAdminClient = Depends(get_ctfd_admin_client),
+) -> CtfdAggregateStatisticsResponse:
+    if not _has_platform_admin_permission(db, user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions.",
+        )
+    cached = admin_statistics_cache.get_or_load(
+        "aggregate",
+        lambda: _ctfd_admin_statistics(client),
+    )
+    return CtfdAggregateStatisticsResponse(
+        status=CtfdStatisticsStatus.STALE if cached.stale else CtfdStatisticsStatus.AVAILABLE,
+        fetched_at=datetime.fromtimestamp(cached.fetched_at, timezone.utc),
+        message=(
+            "CTFd is temporarily unavailable; showing recently cached statistics."
+            if cached.stale
+            else None
+        ),
+        statistics=CtfdAggregateStatistics.model_validate(cached.value),
     )
 
 

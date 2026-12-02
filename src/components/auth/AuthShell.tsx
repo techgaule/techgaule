@@ -37,6 +37,10 @@ export default function AuthShell({
           </div>
           {children}
           <div className="auth-card-footer">{footer}</div>
+          <nav className="auth-legal-links" aria-label="Legal information">
+            <Link href="/terms">Terms of Service</Link>
+            <Link href="/privacy">Privacy Policy</Link>
+          </nav>
         </section>
       </div>
     </main>

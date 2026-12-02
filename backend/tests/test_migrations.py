@@ -1,8 +1,12 @@
 from pathlib import Path
+import uuid
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import Session as OrmSession
+
+from app.models import ChallengeDraft, ChallengePublishAttempt, User
 
 
 def test_initial_migration_creates_auth_rbac_and_organization_schema():
@@ -41,9 +45,16 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
             "ctfd_team_mappings",
             "ctfd_user_mappings",
             "ctfd_sso_grants",
+            "challenge_drafts",
+            "challenge_reviews",
+            "challenge_draft_attachments",
+            "challenge_publish_attempts",
         }.issubset(tables)
         role_count = connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one()
-        assert role_count == 13
+        assert role_count == 15
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM permissions WHERE key LIKE 'challenges.%'")
+        ).scalar_one() == 3
         assert connection.execute(
             text("SELECT COUNT(*) FROM roles WHERE scope = 'organization' AND name = 'member'")
         ).scalar_one() == 1
@@ -55,6 +66,142 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
         assert "ctfd_user_mappings" not in downgraded_tables
         assert "ctfd_sso_grants" not in downgraded_tables
         command.upgrade(config, "head")
-        assert connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one() == 13
+        assert connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one() == 15
+
+    engine.dispose()
+
+
+def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
+    backend_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_dir / "alembic.ini"))
+    engine = create_engine("sqlite://")
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "a61c0de1f3b2")
+        assert "challenge_publish_attempts" not in inspect(connection).get_table_names()
+
+        command.upgrade(config, "b72e1fa4c5d6")
+        inspector = inspect(connection)
+        assert "challenge_publish_attempts" in inspector.get_table_names()
+        indexes = {
+            index["name"]
+            for index in inspector.get_indexes("challenge_publish_attempts")
+        }
+        assert "ix_challenge_publish_attempts_draft_started" in indexes
+        unique_constraints = {
+            constraint["name"]
+            for constraint in inspector.get_unique_constraints("challenge_publish_attempts")
+        }
+        assert "uq_challenge_publish_attempts_draft_number" in unique_constraints
+        status_check = next(
+            check["sqltext"]
+            for check in inspector.get_check_constraints("challenge_drafts")
+            if check["name"] == "ck_challenge_drafts_status"
+        )
+        assert "reconciliation_required" in status_check
+
+        draft_ids = {
+            status: uuid.uuid4()
+            for status in (
+                "draft",
+                "in_review",
+                "changes_requested",
+                "approved",
+                "publishing",
+                "publishing_failed",
+                "reconciliation_required",
+                "published",
+                "archived",
+            )
+        }
+        with OrmSession(bind=connection) as session:
+            user = User(
+                username="migration-owner",
+                email="migration-owner@example.com",
+                password_hash="not-a-real-password-hash",
+            )
+            session.add(user)
+            session.flush()
+            drafts = [
+                ChallengeDraft(
+                    id=draft_id,
+                    title=f"Migration {draft_status}",
+                    short_description="Migration fixture",
+                    category="Network Security",
+                    difficulty="easy",
+                    description_markdown="A migration fixture challenge.",
+                    learning_objectives=["Migration safety"],
+                    prerequisites=[],
+                    challenge_type="standard",
+                    point_value=100,
+                    author_id=user.id,
+                    status=draft_status,
+                    publish_status=(
+                        "pending"
+                        if draft_status == "publishing"
+                        else "failed"
+                        if draft_status in {"publishing_failed", "reconciliation_required"}
+                        else "published"
+                        if draft_status == "published"
+                        else "not_started"
+                    ),
+                    ctfd_challenge_id=701 if draft_status == "publishing_failed" else None,
+                )
+                for draft_status, draft_id in draft_ids.items()
+            ]
+            session.add_all(drafts)
+            session.flush()
+            session.add(
+                ChallengePublishAttempt(
+                    draft_id=draft_ids["reconciliation_required"],
+                    actor_user_id=user.id,
+                    attempt_number=1,
+                    outcome="outcome_unknown",
+                    error_code="ctfd_outcome_unknown",
+                )
+            )
+            session.commit()
+
+        command.downgrade(config, "a61c0de1f3b2")
+        downgraded_tables = set(inspect(connection).get_table_names())
+        assert "challenge_publish_attempts" not in downgraded_tables
+        downgraded_rows = {
+            draft_id: (status, publish_status, ctfd_challenge_id)
+            for draft_id, status, publish_status, ctfd_challenge_id in connection.execute(
+                text(
+                    "SELECT id, status, publish_status, ctfd_challenge_id "
+                    "FROM challenge_drafts"
+                )
+            ).all()
+        }
+        for draft_status in (
+            "draft",
+            "in_review",
+            "changes_requested",
+            "approved",
+            "published",
+            "archived",
+        ):
+            assert downgraded_rows[draft_ids[draft_status].hex][0] == draft_status
+        for draft_status in (
+            "publishing",
+            "publishing_failed",
+            "reconciliation_required",
+        ):
+            assert downgraded_rows[draft_ids[draft_status].hex][0] == "approved"
+        assert downgraded_rows[draft_ids["publishing"].hex][1] == "pending"
+        assert downgraded_rows[draft_ids["publishing_failed"].hex] == (
+            "approved",
+            "failed",
+            701,
+        )
+        assert downgraded_rows[draft_ids["reconciliation_required"].hex][1] == "failed"
+        legacy_status_check = next(
+            check["sqltext"]
+            for check in inspect(connection).get_check_constraints("challenge_drafts")
+            if check["name"] == "ck_challenge_drafts_status"
+        )
+        assert "reconciliation_required" not in legacy_status_check
 
     engine.dispose()

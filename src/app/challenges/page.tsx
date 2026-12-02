@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, apiRequest, apiUrl } from "@/lib/api";
+import SafeMarkdown from "@/components/markdown/SafeMarkdown";
 
 type ChallengeSummary = {
   id: number;
@@ -398,7 +399,10 @@ export default function ChallengesPage() {
                     <p>{challenge.value} points · {challenge.attempts ?? 0} attempts</p>
                   </div>
                 </div>
-                <div className="ctf-description">{challenge.description || "No description provided."}</div>
+                <SafeMarkdown
+                  className="ctf-description"
+                  source={challenge.description || "No description provided."}
+                />
 
                 {challenge.files.length > 0 ? (
                   <div className="ctf-detail-block">

@@ -39,6 +39,13 @@ export function apiUrl(path: string): string {
 }
 
 async function responseError(response: Response): Promise<ApiError> {
+  if (response.status >= 500) {
+    return new ApiError(
+      "The service is temporarily unavailable. Please try again later.",
+      response.status,
+    );
+  }
+
   let message = `Request failed (${response.status}).`;
   try {
     const body = (await response.json()) as ApiErrorPayload;
