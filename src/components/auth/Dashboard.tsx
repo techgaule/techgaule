@@ -11,7 +11,7 @@ import type {
   UserActivity as Activity,
   UserNotification as Notification,
 } from "@/shared/api/contracts";
-import type { LearningEnrollment, LearningPath } from "@/modules/academy/contracts";
+import type { LearningAchievement, LearningEnrollment, LearningPath } from "@/modules/academy/contracts";
 import type { ActiveSession } from "@/security/contracts";
 import type {
   AggregateStatistics,
@@ -205,6 +205,7 @@ export default function Dashboard() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [enrollments, setEnrollments] = useState<LearningEnrollment[]>([]);
   const [availablePaths, setAvailablePaths] = useState<LearningPath[]>([]);
+  const [achievements, setAchievements] = useState<LearningAchievement[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [activeSection, setActiveSection] = useState("overview");
@@ -216,13 +217,15 @@ export default function Dashboard() {
       apiRequest<DashboardPayload>("/users/me/dashboard"),
       apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments"),
       apiRequest<ItemsResponse<LearningPath>>("/users/me/learning-paths"),
+      apiRequest<ItemsResponse<LearningAchievement>>("/users/me/achievements"),
       apiRequest<ItemsResponse<Activity>>("/users/me/dashboard/recent-activities"),
       apiRequest<ItemsResponse<Notification>>("/users/me/notifications?page_size=5"),
     ])
-      .then(([dashboard, learning, paths, activity, notification]) => {
+      .then(([dashboard, learning, paths, badges, activity, notification]) => {
         setData(dashboard);
         setEnrollments(learning.items);
         setAvailablePaths(paths.items);
+        setAchievements(badges.items);
         setActivities(activity.items);
         setNotifications(notification.items);
       })
@@ -290,6 +293,7 @@ export default function Dashboard() {
             {[
               ["overview", "Overview"],
               ["learning", "Learning Paths"],
+              ["achievements", "Achievements"],
               ["ctf-statistics", "CTF Statistics"],
               ["activity", "Activity History"],
               ["notifications", "Notifications"],
@@ -302,6 +306,7 @@ export default function Dashboard() {
             <Link href="/profile">Account &amp; Security</Link>
             <Link href="/organizations">Organizations &amp; Teams</Link>
             <Link href="/challenge-management">Challenge Studio</Link>
+            <Link href="/academy/admin">Academy Content</Link>
           </nav>
           <button className="dashboard-sidebar-logout" type="button" onClick={() => void logout()} disabled={busy}>Logout</button>
         </aside>
@@ -328,7 +333,7 @@ export default function Dashboard() {
               <section className="account-panel account-notice">
                 <span className="eyebrow">Continue learning</span>
                 {enrollments.length ? enrollments.slice(0, 3).map((item) => (
-                  <article className="dashboard-learning-row" key={item.id}><div><strong>{item.path.title}</strong><p>{item.completed_modules} of {item.total_modules} modules completed</p></div><span>{item.progress_percent}%</span></article>
+                  <article className="dashboard-learning-row" key={item.id}><div><strong>{item.path.title}</strong><p>{item.completed_modules} of {item.total_modules} modules completed</p></div><span>{item.progress_percent}%</span><Link className="path-link" href={`/learn/${item.path.id}`}>Resume</Link></article>
                 )) : (
                   <><p>No learning paths enrolled yet.</p><button className="button button-primary" type="button" onClick={() => setActiveSection("learning")}>Browse paths</button></>
                 )}
@@ -337,18 +342,29 @@ export default function Dashboard() {
           ) : null}
           {activeSection === "learning" ? (
             <section className="account-panel">
-              <div className="account-panel-heading"><div><h2>Learning paths</h2><p>Browse database-backed learning paths.</p></div></div>
+              <div className="account-panel-heading"><div><h2>Learning paths</h2><p>Browse database-backed learning paths.</p></div><Link className="path-link" href="/learn">Open academy</Link></div>
               <div className="dashboard-path-grid">
                 {availablePaths.map((path) => {
                   const enrolled = enrollments.some((item) => item.path.id === path.id);
                   return (
                     <article className="dashboard-path-card" key={path.id}>
                       <span className="eyebrow">{path.category}</span><h3>{path.title}</h3><p>{path.description}</p><span className="dashboard-difficulty">{path.difficulty}</span>
-                      <button className="button button-secondary" type="button" disabled={busy || enrolled} onClick={() => void enroll(path.id)}>{enrolled ? "Enrolled" : "Enroll"}</button>
+                      {enrolled ? <Link className="button button-secondary" href={`/learn/${path.id}`}>Resume path</Link> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void enroll(path.id)}>Enroll</button>}
                     </article>
                   );
                 })}
               </div>
+            </section>
+          ) : null}
+          {activeSection === "achievements" ? (
+            <section className="account-panel" aria-labelledby="achievements-title">
+              <div className="account-panel-heading"><div><h2 id="achievements-title">Learning achievements</h2><p>Badges are awarded automatically from completed lesson and path progress.</p></div></div>
+              <div className="academy-achievement-grid">{achievements.map((achievement) => (
+                <article className={achievement.earned ? "academy-achievement-earned" : ""} key={achievement.id}>
+                  <span aria-hidden="true">{achievement.earned ? "✦" : "◇"}</span>
+                  <div><h3>{achievement.title}</h3><p>{achievement.description}</p>{!achievement.earned ? <small>{achievement.progress} / {achievement.target}</small> : <small>Earned</small>}</div>
+                </article>
+              ))}</div>
             </section>
           ) : null}
           {activeSection === "ctf-statistics" ? <StatisticsDashboard /> : null}

@@ -11,7 +11,7 @@
 
 - [x] Next.js App Router, TypeScript, responsive public homepage.
 - [x] Functional account navigation and branded account screens.
-- [ ] Learning and challenge links backed by real content/routes.
+- [x] Learning and challenge links backed by real content/routes.
 
 ## Phase 2 — Authentication and users (foundation delivered)
 
@@ -38,7 +38,7 @@
 - [x] Active-session visibility, individual session revocation, and revoke-other-sessions API.
 - [x] Monotonic learning progress with published-module ownership validation.
 - [x] Owner-bound avatar retrieval and persistent Compose avatar volume.
-- [ ] Full learning module resume/detail pages and content authoring.
+- [x] Full learning module resume/detail pages and platform-admin Markdown content authoring.
 - [ ] Full account and security settings navigation in a dedicated mobile layout.
 
 ## Milestone 4 — Organizations and teams
@@ -144,8 +144,10 @@ Verification: the full backend suite passed (87 tests) using the existing projec
 
 ## Phase 4 — Learning features
 
-- [ ] Learning paths, lessons, progress, and achievements.
+- [x] Learning paths, lessons, progress, and server-calculated achievements.
 - [ ] Challenge explanations and solution unlock policy.
+
+Academy implementation update (2026-12-03): enrolled learners can open paths and lessons, resume progress, and mark modules complete. Platform administrators can author sanitized Markdown lesson content. Achievement badges are calculated from server-side progress. Automated verification was not run for this update, and lesson materials still need authoring and review.
 
 ## Phase 5 — Security and production readiness
 

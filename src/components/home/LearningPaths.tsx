@@ -20,7 +20,7 @@ export default function LearningPaths() {
               </span>
               <h3>{title}</h3>
               <p>{description}</p>
-              <Link className="path-link" href="#labs">
+              <Link className="path-link" href="/learn">
                 Explore path <ArrowRight aria-hidden="true" />
               </Link>
             </article>

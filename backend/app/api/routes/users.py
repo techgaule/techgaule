@@ -25,6 +25,8 @@ from app.models import (
 from app.config import get_settings
 from app.modules.academy.service import (
     enroll_user,
+    get_enrolled_learning_path,
+    list_user_achievements,
     learning_dashboard_counts,
     list_learning_paths,
     list_user_enrollments,
@@ -95,6 +97,15 @@ def learning_paths(
     return list_learning_paths(db)
 
 
+@router.get("/me/learning-paths/{path_id}")
+def learning_path_detail(
+    path_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_enrolled_learning_path(db, user.id, _uuid(path_id))
+
+
 @router.post("/me/learning-paths/{path_id}/enroll", status_code=status.HTTP_201_CREATED)
 def enroll_learning_path(
     path_id: str,
@@ -111,6 +122,14 @@ def learning_enrollments(
     db: Session = Depends(get_db),
 ) -> dict:
     return list_user_enrollments(db, user.id)
+
+
+@router.get("/me/achievements")
+def learning_achievements(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return list_user_achievements(db, user.id)
 
 
 @router.patch("/me/learning-progress/{progress_id}")

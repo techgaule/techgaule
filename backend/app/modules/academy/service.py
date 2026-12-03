@@ -32,6 +32,36 @@ def learning_dashboard_counts(db: Session, user_id: uuid.UUID) -> tuple[int, int
     return int(enrolled), int(completed)
 
 
+def list_user_achievements(db: Session, user_id: uuid.UUID) -> dict:
+    enrolled, completed = learning_dashboard_counts(db, user_id)
+    completed_paths = db.scalar(
+        select(func.count(LearningEnrollment.id)).where(
+            LearningEnrollment.user_id == user_id,
+            LearningEnrollment.completed_at.is_not(None),
+        )
+    ) or 0
+    definitions = [
+        ("first-lesson", "First Steps", "Complete your first learning module.", 1, completed),
+        ("curious-mind", "Curious Mind", "Complete five learning modules.", 5, completed),
+        ("pathfinder", "Pathfinder", "Finish a complete learning path.", 1, completed_paths),
+        ("dedicated-learner", "Dedicated Learner", "Finish three learning paths.", 3, completed_paths),
+    ]
+    return {
+        "items": [
+            {
+                "id": key,
+                "title": title,
+                "description": description,
+                "earned": progress >= target,
+                "progress": min(progress, target),
+                "target": target,
+            }
+            for key, title, description, target, progress in definitions
+        ],
+        "learning_paths_enrolled": enrolled,
+    }
+
+
 def _learning_path_payload(path: LearningPath) -> dict:
     return {
         "id": str(path.id),
@@ -131,6 +161,80 @@ def list_user_enrollments(db: Session, user_id: uuid.UUID) -> dict:
             }
         )
     return {"items": items}
+
+
+def get_enrolled_learning_path(
+    db: Session, user_id: uuid.UUID, path_id: uuid.UUID
+) -> dict:
+    path = db.get(LearningPath, path_id)
+    enrollment = db.scalar(
+        select(LearningEnrollment).where(
+            LearningEnrollment.user_id == user_id,
+            LearningEnrollment.learning_path_id == path_id,
+        )
+    )
+    if path is None or not path.published or enrollment is None:
+        raise HTTPException(status_code=404, detail="Learning path not found.")
+
+    rows = db.execute(
+        select(LearningModule, LearningProgress)
+        .join(LearningProgress, LearningProgress.module_id == LearningModule.id)
+        .where(
+            LearningModule.learning_path_id == path.id,
+            LearningModule.published.is_(True),
+            LearningProgress.enrollment_id == enrollment.id,
+        )
+        .order_by(LearningModule.position)
+    ).all()
+    enrollment.last_accessed_at = utcnow()
+    db.commit()
+    return {
+        "path": _learning_path_payload(path),
+        "modules": [
+            {
+                "id": str(module.id),
+                "slug": module.slug,
+                "title": module.title,
+                "position": module.position,
+                "content_markdown": module.content_markdown,
+                "progress_id": str(progress.id),
+                "completed": progress.completed,
+            }
+            for module, progress in rows
+        ],
+    }
+
+
+def list_modules_for_authoring(db: Session) -> dict:
+    rows = db.execute(
+        select(LearningModule, LearningPath)
+        .join(LearningPath, LearningPath.id == LearningModule.learning_path_id)
+        .order_by(LearningPath.title, LearningModule.position)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": str(module.id),
+                "slug": module.slug,
+                "title": module.title,
+                "position": module.position,
+                "published": module.published,
+                "path_id": str(path.id),
+                "path_title": path.title,
+                "content_markdown": module.content_markdown,
+            }
+            for module, path in rows
+        ]
+    }
+
+
+def update_module_content(db: Session, module_id: uuid.UUID, content_markdown: str) -> dict:
+    module = db.get(LearningModule, module_id)
+    if module is None:
+        raise HTTPException(status_code=404, detail="Learning module not found.")
+    module.content_markdown = content_markdown
+    db.commit()
+    return {"id": str(module.id), "content_markdown": module.content_markdown}
 
 
 def update_user_progress(

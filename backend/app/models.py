@@ -501,6 +501,7 @@ class LearningModule(TimestampMixin, Base):
     )
     slug: Mapped[str] = mapped_column(String(80), nullable=False)
     title: Mapped[str] = mapped_column(String(120), nullable=False)
+    content_markdown: Mapped[str] = mapped_column(Text, nullable=False, default="")
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 

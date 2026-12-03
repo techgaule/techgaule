@@ -10,10 +10,10 @@ const quickLinks = [
 ];
 
 const learningLinks = [
-  { label: "Learning paths", href: "#learn" },
-  { label: "Hands-on labs", href: "#labs" },
-  { label: "CTF practice", href: "#challenges" },
-  { label: "Challenge categories", href: "#labs" },
+  { label: "Learning paths", href: "/learn" },
+  { label: "Hands-on labs", href: "/challenges" },
+  { label: "CTF practice", href: "/ctf" },
+  { label: "Challenge categories", href: "/challenges" },
 ];
 
 const communityLinks = [
