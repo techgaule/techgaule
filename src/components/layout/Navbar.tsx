@@ -8,8 +8,8 @@ import BrandLogo from "@/components/layout/BrandLogo";
 
 const navigation = [
   { label: "Home", href: "/#home" },
-  { label: "Learn", href: "/#learn" },
-  { label: "Labs", href: "/#labs" },
+  { label: "Learn", href: "/learn" },
+  { label: "Labs", href: "/challenges" },
   { label: "CTF Practice", href: "/ctf" },
   { label: "Challenges", href: "/challenges" },
   { label: "Community", href: "/#community" },

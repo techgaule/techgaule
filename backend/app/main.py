@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.engine import make_url
 
-from app.api.routes import auth, challenge_management, ctfd, organizations, users
+from app.api.routes import academy, auth, challenge_management, ctfd, organizations, users
 from app.config import Settings, get_settings
 from app.db import engine
 
@@ -182,7 +182,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=app_settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token"],
         expose_headers=["Retry-After"],
     )
@@ -205,6 +205,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     application.include_router(auth.router, prefix="/api/v1")
+    application.include_router(academy.router, prefix="/api/v1")
     application.include_router(challenge_management.router, prefix="/api/v1")
     application.include_router(ctfd.router, prefix="/api/v1")
     application.include_router(organizations.router, prefix="/api/v1")

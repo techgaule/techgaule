@@ -2685,6 +2685,134 @@ button {
   cursor: pointer;
 }
 
+.academy-module-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.academy-module-list a {
+  display: grid;
+  grid-template-columns: 42px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 13px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.academy-module-list a:hover {
+  border-color: var(--green-dark);
+  background: var(--color-soft-lime);
+}
+
+.academy-module-list a > span:nth-child(2) {
+  display: grid;
+  gap: 4px;
+}
+
+.academy-module-list small,
+.academy-editor-actions > span {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.academy-module-number {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-soft-lime);
+  color: var(--color-accessible-green);
+  font-weight: 800;
+}
+
+.academy-lesson-content {
+  min-height: 220px;
+}
+
+.academy-lesson-actions,
+.academy-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.academy-editor-list {
+  display: grid;
+  gap: 16px;
+}
+
+.academy-editor .account-panel-heading {
+  margin-bottom: 16px;
+}
+
+.academy-editor .account-panel-heading > span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.academy-editor textarea {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-page);
+  padding: 12px;
+  color: var(--ink);
+  font: 0.86rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.academy-editor-actions {
+  justify-content: space-between;
+}
+
+.academy-achievement-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.academy-achievement-grid article {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  padding: 14px;
+  opacity: 0.74;
+}
+
+.academy-achievement-grid article.academy-achievement-earned {
+  border-color: var(--green-dark);
+  background: var(--color-soft-lime);
+  opacity: 1;
+}
+
+.academy-achievement-grid article > span {
+  color: var(--color-accessible-green);
+  font-size: 1.35rem;
+}
+
+.academy-achievement-grid h3,
+.academy-achievement-grid p {
+  margin: 0 0 5px;
+}
+
+.academy-achievement-grid p,
+.academy-achievement-grid small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 @media (max-width: 700px) {
   .auth-content {
     padding-top: 27px;
@@ -2765,6 +2893,15 @@ button {
   }
 
   .dashboard-path-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .academy-lesson-actions > *,
+  .academy-editor-actions > * {
+    width: 100%;
+  }
+
+  .academy-achievement-grid {
     grid-template-columns: 1fr;
   }
 }
