@@ -1,0 +1,1 @@
+"""CTF-owned contracts and services for the TechGaule API integration."""

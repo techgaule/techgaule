@@ -32,10 +32,14 @@ Backend ownership is being established under `backend/app/modules/` while
 `backend/app/main.py` remains the composition root and `backend/app/api/routes/`
 retains stable route adapters. Identity owns account response presentation;
 Academy owns learning operations; Community owns organization/team policy and
-role summaries. CTFd-backed behavior is mapped to the CTF module but remains
-in the existing routes and integration services until its SSO and database
-dependencies can be extracted behind tested interfaces. Generic session,
-CSRF, and platform permission dependencies remain feature-independent.
+role summaries. CTF now owns upstream challenge normalization and statistics
+aggregation/cache services under `backend/app/modules/ctf/`; its route adapters
+remain at their current paths. The SSO/team bridge still reads Identity and
+Community ORM records from the legacy route, and authoring/publishing retains
+its established route/services while contracts are prepared for later focused
+extraction. Generic session, CSRF, and platform permission dependencies remain
+feature-independent. CTFd continues to be accessed over its fixed HTTP boundary;
+its runtime and database are not imported or shared by the FastAPI app.
 
 ## Service boundaries
 

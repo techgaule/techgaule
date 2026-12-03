@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.api.routes.ctfd import get_ctfd_admin_client, get_ctfd_client
 from app.models import Role, UserRole
-from app.services.ctfd_statistics import (
+from app.modules.ctf.statistics import (
     StatisticsCache,
     admin_statistics_cache,
     personal_statistics_cache,
@@ -279,7 +279,7 @@ def test_admin_statistics_preserve_real_empty_results_as_zero(api):
 
 
 def test_statistics_cache_returns_stale_only_for_upstream_unavailability(monkeypatch):
-    import app.services.ctfd_statistics as statistics
+    import app.modules.ctf.statistics as statistics
 
     clock = [100.0]
     monkeypatch.setattr(statistics, "monotonic", lambda: clock[0])

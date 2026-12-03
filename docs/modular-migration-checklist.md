@@ -98,6 +98,32 @@ backend/app/
 | Root `Dockerfile`, `backend/Dockerfile`, `docker-compose.yml`, `.env.example` | `infrastructure/` | Preserve build contexts, service names, environment variables, volumes, health checks, and existing Compose entry point. |
 | `docs/**`, `backend/app/bootstrap_admin.py` | `docs/`, `scripts/` only if an operator wrapper is later useful | Keep bootstrap operator-only and secrets server-side. |
 
+## Stage 4 — CTF module decomposition
+
+### Dependency map and proposed boundaries
+
+| Existing endpoints/files | Current responsibility | Proposed CTF owner | Boundary decision |
+| --- | --- | --- | --- |
+| `GET /ctfd/challenges`, `GET /ctfd/challenges/{id}`, attempt, hint unlock, player file proxy in `api/routes/ctfd.py` | CTFd-backed player operations and response normalization | `modules/ctf/challenges.py` | **Partial, completed this increment:** challenge tags, difficulty and summary validation moved; route orchestration remains. CTFd owns attempts, hints, files, flags, scoring and solves. |
+| `GET /ctfd/statistics/me` and `/admin`, `services/ctfd_statistics.py` | Personal/admin CTFd aggregation, response validation, cache and stale fallback | `modules/ctf/statistics.py` | **Completed this increment:** typed identity/client interfaces, validation, aggregation, cache and stale fallback moved; admin authorization uses the shared dependency. |
+| `GET /ctfd/teams`, `/handoff`, `/sso/consume`, `/sso/link`, `/sso/status` | SSO grants, mappings, team selection and current membership checks | Future `modules/ctf/identity_bridge.py` | Defer extraction until Identity and Community provide stable DTO/service interfaces; current router directly queries their ORM models. |
+| `/challenge-management/**` | Draft authoring/review, encrypted flags, temporary attachments, publish/retry/reconcile/archive | Future `modules/ctf/authoring.py` and `publishing.py` | Keep current route and CTFd publisher APIs intact in this increment; lifecycle has concurrency/reconciliation guarantees requiring a dedicated extraction. |
+| CTF categories/tags, flags, attempt validation, points/scoring, hints, solves and CTF event configuration | Owned by the external CTFd engine | No TechGaule duplicate service | TechGaule only translates supported CTFd API data; event/competition management and leaderboards are not implemented. |
+| Team creation and membership | `modules/community` | Not a CTF-owned service | CTF owns only its stable team mapping and SSO association, not team management. |
+
+### Stage 4.1 safe extraction
+
+- [x] Add typed CTF identity and upstream-client contracts.
+- [x] Extract challenge response normalization and CTF statistics/cache implementation under `modules/ctf`; keep existing route URLs as adapters.
+- [x] Replace the duplicate CTF admin permission SQL query with `require_platform_permission("platform.admin")`.
+- [x] Keep `app.services.ctfd_statistics` as a compatibility re-export for existing imports.
+- [x] Extend architecture tests for route imports, feature imports, cycles, CTFd-only HTTP boundary, and ORM-free CTF transformation services.
+- [x] Focused CTF and architecture suite passed (34 tests).
+- [ ] **Deferred:** extract SSO/team mapping after explicit Identity/Community interfaces exist; retain current stateful grant and mapping flow meanwhile.
+- [ ] **Deferred:** extract challenge authoring/publishing lifecycle and attachment storage as a separate focused increment.
+- [ ] **Deferred:** no service for categories, tags, flag validation, scoring, hints, solves, events, or leaderboards because these are CTFd-owned or not implemented locally.
+- [x] No model/schema/migration changes in Stage 4.1; preserve the single TechGaule Alembic chain and separate CTFd database.
+
 ## Verification gates
 
 - [x] Test strategy: Node built-in tests cover shared-client request sequencing/options, cookies, CSRF, FormData, 204, and error mapping; TypeScript checks consumer/type compatibility; backend tests remain the authority for actual API behavior and payloads.

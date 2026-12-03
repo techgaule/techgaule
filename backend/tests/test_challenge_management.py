@@ -17,7 +17,7 @@ from app.api.routes.challenge_management import (
     recover_stale_publish,
     retry_publish_draft,
 )
-from app.api.routes.ctfd import _challenge_difficulty
+from app.modules.ctf.challenges import challenge_difficulty as _challenge_difficulty
 from app.config import Settings, get_settings
 from app.models import (
     AuditLog,
