@@ -4,114 +4,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import SafeMarkdown from "@/components/markdown/SafeMarkdown";
-import { ApiError, apiRequest, apiUrl } from "@/lib/api";
-
-type Review = {
-  id: string;
-  reviewer_id: string;
-  decision: "requested_changes" | "approved" | "rejected";
-  comment: string;
-  created_at: string;
-};
-
-type Attachment = {
-  id: string;
-  original_filename: string;
-  media_type: string;
-  size_bytes: number;
-  sha256: string;
-  created_at: string;
-};
-
-type ChallengeDraft = {
-  id: string;
-  title: string;
-  short_description: string;
-  category: string;
-  difficulty: string;
-  description_markdown: string;
-  description_html: string;
-  learning_objectives: string[];
-  prerequisites: string[];
-  challenge_type: string;
-  point_value: number;
-  author_id: string;
-  reviewer_id: string | null;
-  status:
-    | "draft"
-    | "in_review"
-    | "changes_requested"
-    | "approved"
-    | "publishing"
-    | "publishing_failed"
-    | "reconciliation_required"
-    | "published"
-    | "archived";
-  publish_status: "not_started" | "pending" | "failed" | "published";
-  publish_error_code: string | null;
-  has_flag: boolean;
-  ctfd_challenge_id: number | null;
-  created_at: string;
-  updated_at: string;
-  published_at: string | null;
-  reviews: Review[];
-  attachments: Attachment[];
-  can_edit: boolean;
-  can_review: boolean;
-  can_publish: boolean;
-  can_retry_publish: boolean;
-  can_recover_publish: boolean;
-  can_reconcile_publish: boolean;
-  publish_attempts: PublishAttempt[];
-  audit_events: ChallengeAuditEvent[];
-};
-
-type PublishAttempt = {
-  id: string;
-  actor_user_id: string;
-  attempt_number: number;
-  outcome: "in_progress" | "published" | "failed" | "outcome_unknown";
-  error_code: string | null;
-  ctfd_challenge_id: number | null;
-  created_at: string;
-  completed_at: string | null;
-};
-
-type ChallengeAuditEvent = {
-  id: string;
-  actor_user_id: string | null;
-  event_type: string;
-  created_at: string;
-};
-
-type AdminSummary = {
-  drafts: number;
-  pending_reviews: number;
-  approved: number;
-  publishing: number;
-  published: number;
-  publishing_failures: number;
-  reconciliation_required: number;
-  archived: number;
-};
-
-type AdminChallengePage = {
-  items: ChallengeDraft[];
-  total: number;
-  page: number;
-  page_size: number;
-};
-
-type CtfdVerification = {
-  ctfd_challenge_id: number;
-  state: "visible" | "hidden" | "locked";
-  verified_at: string;
-  title: string;
-  category: string;
-  point_value: number;
-};
-
-type Capabilities = { can_author: boolean; can_review: boolean; can_publish: boolean };
+import { ApiError, apiRequest, apiUrl } from "@/shared/api/client";
+import type {
+  AdminChallengePage,
+  AdminSummary,
+  Capabilities,
+  ChallengeDraft,
+  CtfdVerification,
+  Review,
+} from "@/modules/ctf/contracts";
 type EditorValues = {
   title: string;
   short_description: string;

@@ -1,5 +1,42 @@
 # TechGaule application architecture
 
+## Module ownership and dependency boundaries
+
+The repository is moving toward a modular monolith, not a collection of
+microservices. Deployable applications are grouped under `apps/`; product
+capabilities belong to `modules/`; cross-cutting browser/API functionality
+belongs to `shared/`; authentication and authorization policy belongs to
+`security/`. `infrastructure/` owns deployment configuration, `database/`
+owns the TechGaule Alembic history, and `tests/` groups regression tests by
+their owning capability. These are target ownership boundaries; the current
+paths and migration sequence are tracked in
+[the modular migration checklist](modular-migration-checklist.md).
+
+Current ownership is Academy for learning paths and progress, CTF for
+CTFd-backed challenge play and challenge authoring, and Community for
+organizations, teams, and invitations. Authentication, profiles, and session
+management remain shared platform/security capabilities. CyberLab, Research,
+Blue Team, and Gamification have no implemented feature ownership yet and
+should not be scaffolded until functionality exists.
+
+Feature modules may depend on shared contracts, UI, and security interfaces;
+shared code must not import feature modules. API route adapters preserve the
+existing public paths while delegating to their owning capability. The
+TechGaule API owns its identity, organization, learning, and challenge-workflow
+records in one schema and one Alembic history. CTFd remains a separate
+application and database owner; the identity plugin communicates through the
+existing authenticated SSO/API contract. Moving files must not change routes,
+authentication, CSRF, SSO, or either database boundary.
+
+Backend ownership is being established under `backend/app/modules/` while
+`backend/app/main.py` remains the composition root and `backend/app/api/routes/`
+retains stable route adapters. Identity owns account response presentation;
+Academy owns learning operations; Community owns organization/team policy and
+role summaries. CTFd-backed behavior is mapped to the CTF module but remains
+in the existing routes and integration services until its SSO and database
+dependencies can be extracted behind tested interfaces. Generic session,
+CSRF, and platform permission dependencies remain feature-independent.
+
 ## Service boundaries
 
 - **Next.js** serves the public website and account screens.

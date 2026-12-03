@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-brand-electric-lime: var(--color-electric-lime);
+  --color-brand-deep-charcoal: var(--color-deep-charcoal);
+  --color-brand-metallic-silver: var(--color-metallic-silver);
+  --color-brand-accessible-green: var(--color-accessible-green);
+  --color-brand-soft-lime: var(--color-soft-lime);
+  --color-brand-page: var(--color-page);
+  --color-brand-surface: var(--color-surface);
+  --color-brand-primary-text: var(--color-primary-text);
+  --color-brand-secondary-text: var(--color-secondary-text);
+}
+
 :root {
   --color-electric-lime: #6ce600;
   --color-deep-charcoal: #11161b;
@@ -12,10 +24,12 @@
   --color-secondary-text: #525d6a;
   --color-border: #e2e8f0;
   --color-button-hover: #1e262e;
+  --color-accent-border: rgb(108 230 0 / 38%);
+  --color-accent-border-strong: rgb(108 230 0 / 45%);
   --color-error-border: #f0d0cc;
   --color-error-background: #fff7f6;
   --color-error-text: #9c3025;
-  --color-success-border: rgb(108 230 0 / 38%);
+  --color-success-border: var(--color-accent-border);
   --color-success-background: #f0fde6;
   --color-success-text: #367c00;
   --color-warning-border: #e8d69b;
@@ -163,6 +177,14 @@ button {
 
 .button:hover {
   transform: translateY(-1px);
+}
+
+.button:disabled,
+.button:disabled:hover {
+  cursor: not-allowed;
+  opacity: 0.58;
+  transform: none;
+  box-shadow: none;
 }
 
 .button-primary {
@@ -376,7 +398,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid rgb(108 230 0 / 38%);
+  border: 1px solid var(--color-accent-border);
   border-radius: 999px;
   background: var(--color-soft-lime);
   color: var(--color-accessible-green);
@@ -472,7 +494,7 @@ button {
   min-height: 56px;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid #edf1ee;
+  border-bottom: 1px solid var(--color-border);
   padding-inline: 18px;
 }
 
@@ -575,7 +597,7 @@ button {
 .network-node-center {
   width: 72px;
   height: 72px;
-  border-color: rgb(108 230 0 / 45%);
+  border-color: var(--color-accent-border-strong);
   border-radius: 20px;
   background: var(--color-soft-lime);
   color: var(--green);
@@ -741,7 +763,7 @@ button {
   width: 43px;
   height: 43px;
   place-items: center;
-  border: 1px solid rgb(108 230 0 / 38%);
+  border: 1px solid var(--color-accent-border);
   border-radius: 11px;
   background: var(--color-soft-lime);
   color: var(--color-accessible-green);
@@ -834,7 +856,7 @@ button {
 }
 
 .preview-pill {
-  border: 1px solid rgb(108 230 0 / 38%);
+  border: 1px solid var(--color-accent-border);
   border-radius: 999px;
   background: var(--color-soft-lime);
   color: var(--color-accessible-green);
@@ -862,8 +884,8 @@ button {
   justify-content: flex-start;
   gap: 7px;
   padding-block: 12px;
-  border-top: 1px solid #eff2f0;
-  border-bottom: 1px solid #eff2f0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
   color: var(--color-secondary-text);
   font-size: 0.73rem;
 }
@@ -873,7 +895,7 @@ button {
   align-items: center;
   gap: 6px;
   margin-right: auto;
-  border: 1px solid rgb(108 230 0 / 38%);
+  border: 1px solid var(--color-accent-border);
   border-radius: 999px;
   background: var(--color-soft-lime);
   padding: 5px 8px;
@@ -2026,6 +2048,14 @@ button {
   box-shadow: none;
 }
 
+.auth-field :is(input, textarea, select)[aria-invalid="true"] {
+  border-color: var(--color-error-text);
+}
+
+.auth-field :is(input, textarea, select)[aria-invalid="true"]:focus {
+  outline-color: var(--color-error-text);
+}
+
 .auth-field input:disabled {
   background: var(--color-surface);
   color: var(--color-secondary-text);
@@ -2080,8 +2110,8 @@ button {
 
 .auth-submit:disabled,
 .account-form button:disabled {
-  cursor: wait;
-  opacity: 0.66;
+  cursor: not-allowed;
+  opacity: 0.58;
 }
 
 .auth-alert {
@@ -2114,7 +2144,7 @@ button {
 
 .auth-card-footer {
   margin-top: 25px;
-  border-top: 1px solid #edf1ee;
+  border-top: 1px solid var(--color-border);
   padding-top: 19px;
   text-align: center;
 }
@@ -2620,7 +2650,7 @@ button {
   align-items: center;
   margin-top: auto;
   margin-bottom: 12px;
-  border: 1px solid rgb(108 230 0 / 38%);
+  border: 1px solid var(--color-accent-border);
   border-radius: 999px;
   background: var(--color-soft-lime);
   padding: 5px 8px;

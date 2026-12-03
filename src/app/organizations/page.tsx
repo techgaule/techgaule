@@ -3,16 +3,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiRequest } from "@/lib/api";
-
-type Organization = {
-  id: string;
-  name: string;
-  slug: string;
-  role: string;
-  description: string;
-  visibility: "public" | "private";
-};
+import { apiRequest } from "@/shared/api/client";
+import type { ItemsResponse } from "@/shared/api/contracts";
+import type { Organization } from "@/modules/community/contracts";
 
 export default function OrganizationsPage() {
   const router = useRouter();
@@ -25,7 +18,7 @@ export default function OrganizationsPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    apiRequest<{ items: Organization[] }>("/organizations")
+    apiRequest<ItemsResponse<Organization>>("/organizations")
       .then((result) => setOrganizations(result.items))
       .catch(() => router.replace("/login?next=/organizations"));
   }, [router]);

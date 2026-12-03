@@ -3,29 +3,15 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ApiError, apiRequest } from "@/lib/api";
-
-type Team = {
-  id: string;
-  organization_id: string;
-  name: string;
-  slug: string;
-  description: string;
-  visibility: "public" | "private";
-  max_members: number;
-  captain: { username: string; full_name: string | null } | null;
-};
-
-type TeamMember = {
-  id: string;
-  username: string;
-  full_name: string;
-  role: "captain" | "member";
-  joined_at: string | null;
-};
-
-type TeamInvitation = { id: string; email: string; status: string; expires_at: string };
-type TeamDashboard = { active_members: number };
+import { ApiError, apiRequest } from "@/shared/api/client";
+import type { ItemsResponse } from "@/shared/api/contracts";
+import type {
+  Invitation as TeamInvitation,
+  InvitationCreatedResponse,
+  Team,
+  TeamDashboard,
+  TeamMember,
+} from "@/modules/community/contracts";
 
 export default function TeamWorkspace() {
   const { teamId } = useParams<{ teamId: string }>();
@@ -50,7 +36,7 @@ export default function TeamWorkspace() {
     try {
       const current = await apiRequest<Team>(`/teams/${teamId}`);
       const [memberResult, account, organization, dashboard] = await Promise.all([
-        apiRequest<{ items: TeamMember[] }>(`/teams/${teamId}/members`),
+        apiRequest<ItemsResponse<TeamMember>>(`/teams/${teamId}/members`),
         apiRequest<{ username: string }>("/auth/me"),
         apiRequest<{ role: string }>(`/organizations/${current.organization_id}`),
         apiRequest<TeamDashboard>(`/teams/${teamId}/dashboard`),
@@ -66,7 +52,7 @@ export default function TeamWorkspace() {
       setActiveMembers(dashboard.active_members);
       const currentRole = memberResult.items.find((member) => member.username === account.username)?.role;
       if (currentRole === "captain" || ["owner", "admin", "event_manager"].includes(organization.role)) {
-        const invitationResult = await apiRequest<{ items: TeamInvitation[] }>(`/teams/${teamId}/invitations`);
+        const invitationResult = await apiRequest<ItemsResponse<TeamInvitation>>(`/teams/${teamId}/invitations`);
         setInvitations(invitationResult.items);
       } else {
         setInvitations([]);
@@ -105,7 +91,7 @@ export default function TeamWorkspace() {
     setError("");
     setNotice("");
     try {
-      const result = await apiRequest<{ development_token?: string }>(`/teams/${teamId}/invitations`, {
+      const result = await apiRequest<InvitationCreatedResponse>(`/teams/${teamId}/invitations`, {
         method: "POST",
         body: JSON.stringify({ email_or_username: invitee }),
       });

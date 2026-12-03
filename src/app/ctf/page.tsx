@@ -3,25 +3,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, ApiUser, apiRequest } from "@/lib/api";
-
-type CtfdTeam = {
-  id: string;
-  label: string;
-  role: string;
-};
-
-type TeamOptions = {
-  teams: CtfdTeam[];
-  selected_team_id: string | null;
-  personal_selected: boolean;
-};
-
-type Handoff = {
-  post_url: string;
-  token: string;
-  expires_at: string;
-};
+import { ApiError, apiRequest } from "@/shared/api/client";
+import type { ApiUser } from "@/shared/api/contracts";
+import type { CtfdTeam, Handoff, TeamOptions } from "@/modules/ctf/contracts";
 
 export default function CtfPage() {
   const router = useRouter();

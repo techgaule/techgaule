@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/shared/api/client";
 
 const INVITATION_TYPE_KEY = "techgaule.pending-invitation.type";
 const INVITATION_TOKEN_KEY = "techgaule.pending-invitation.token";

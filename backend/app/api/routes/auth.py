@@ -31,6 +31,7 @@ from app.models import (
     UserActivity,
     utcnow,
 )
+from app.modules.identity.presenters import user_response
 from app.schemas import (
     LoginRequest,
     PasswordChangeRequest,
@@ -164,28 +165,6 @@ def _record_email_action_attempt(
         identifier="all",
         client_hash=client_hash,
         succeeded=False,
-    )
-
-
-def _user_response(db: Session, user: User) -> UserResponse:
-    profile = db.get(UserProfile, user.id)
-    if profile is None:
-        raise HTTPException(status_code=500, detail="User profile is unavailable.")
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        full_name=profile.full_name,
-        profile_picture_url=profile.profile_picture_url,
-        biography=profile.biography,
-        country=profile.country,
-        website=profile.website,
-        github_url=profile.github_url,
-        linkedin_url=profile.linkedin_url,
-        email_verified=user.email_verified_at is not None,
-        status=user.status,
-        created_at=user.created_at,
-        last_login_at=user.last_login_at,
     )
 
 
@@ -430,7 +409,7 @@ def login(
     db.refresh(user)
     _set_auth_cookies(response, session_token, csrf_token)
     response.headers["Cache-Control"] = "no-store"
-    return _user_response(db, user)
+    return user_response(db, user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -586,7 +565,7 @@ def verify_email(
     db.commit()
     db.refresh(user)
     _set_auth_cookies(response, session_token, csrf_token)
-    return _user_response(db, user)
+    return user_response(db, user)
 
 
 @router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED)
@@ -688,7 +667,7 @@ def me(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserResponse:
-    return _user_response(db, user)
+    return user_response(db, user)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -722,4 +701,4 @@ def update_profile(
     db.add(AuditLog(actor_user_id=user.id, event_type="profile.updated"))
     db.commit()
     db.refresh(user)
-    return _user_response(db, user)
+    return user_response(db, user)

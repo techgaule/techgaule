@@ -32,6 +32,10 @@ def test_organization_membership_is_scoped_and_roles_cannot_be_profile_edited(ap
     organization_id = created.json()["id"]
     assert created.json()["role"] == "owner"
     assert client.get(f"/api/v1/organizations/{organization_id}").status_code == 200
+    dashboard = client.get("/api/v1/users/me/dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.json()["organization_count"] == 1
+    assert dashboard.json()["organization_roles"] == ["owner"]
 
     changed = client.patch(
         "/api/v1/auth/me",

@@ -3,43 +3,17 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ApiError, apiRequest } from "@/lib/api";
-
-type Organization = {
-  id: string;
-  name: string;
-  slug: string;
-  role: string;
-  description: string;
-  visibility: "public" | "private";
-};
-
-type Member = {
-  id: string;
-  username: string;
-  full_name: string;
-  role: string;
-  status: string;
-};
-
-type Team = {
-  id: string;
-  name: string;
-  slug: string;
-  description: string;
-  visibility: "public" | "private";
-  captain: { username: string; full_name: string | null } | null;
-};
-
-type Invitation = { id: string; email: string; status: string; expires_at: string };
-type JoinRequest = { id: string; username: string; full_name: string; created_at: string };
-type OrganizationDashboard = {
-  active_members: number;
-  teams: number;
-  pending_invitations: number | null;
-  pending_join_requests: number | null;
-  recent_activity: { event_type: string; description: string; created_at: string }[];
-};
+import { ApiError, apiRequest } from "@/shared/api/client";
+import type { ItemsResponse } from "@/shared/api/contracts";
+import type {
+  Invitation,
+  InvitationCreatedResponse,
+  JoinRequest,
+  Member,
+  Organization,
+  OrganizationDashboard,
+  OrganizationTeam,
+} from "@/modules/community/contracts";
 type Alert = { kind: "error" | "success"; text: string };
 
 export default function OrganizationWorkspace() {
@@ -48,7 +22,7 @@ export default function OrganizationWorkspace() {
   const organizationId = params.organizationId;
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
+  const [teams, setTeams] = useState<OrganizationTeam[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [dashboard, setDashboard] = useState<OrganizationDashboard | null>(null);
@@ -72,11 +46,11 @@ export default function OrganizationWorkspace() {
       setEditName(current.name);
       setEditDescription(current.description);
       setEditVisibility(current.visibility);
-      const teamResult = await apiRequest<{ items: Team[] }>(`/organizations/${organizationId}/teams`);
+      const teamResult = await apiRequest<ItemsResponse<OrganizationTeam>>(`/organizations/${organizationId}/teams`);
       setTeams(teamResult.items);
       if (current.role !== "public") {
         const [memberResult, dashboardResult] = await Promise.all([
-          apiRequest<{ items: Member[] }>(`/organizations/${organizationId}/members`),
+          apiRequest<ItemsResponse<Member>>(`/organizations/${organizationId}/members`),
           apiRequest<OrganizationDashboard>(`/organizations/${organizationId}/dashboard`),
         ]);
         setMembers(memberResult.items);
@@ -84,8 +58,8 @@ export default function OrganizationWorkspace() {
       }
       if (current.role === "owner" || current.role === "admin") {
         const [inviteResult, requestResult] = await Promise.all([
-          apiRequest<{ items: Invitation[] }>(`/organizations/${organizationId}/invitations`),
-          apiRequest<{ items: JoinRequest[] }>(`/organizations/${organizationId}/join-requests`),
+          apiRequest<ItemsResponse<Invitation>>(`/organizations/${organizationId}/invitations`),
+          apiRequest<ItemsResponse<JoinRequest>>(`/organizations/${organizationId}/join-requests`),
         ]);
         setInvitations(inviteResult.items);
         setRequests(requestResult.items);
@@ -191,7 +165,7 @@ export default function OrganizationWorkspace() {
     setBusy(true);
     setAlert(null);
     try {
-      const result = await apiRequest<{ development_token?: string }>(`/organizations/${organizationId}/invitations`, {
+      const result = await apiRequest<InvitationCreatedResponse>(`/organizations/${organizationId}/invitations`, {
         method: "POST",
         body: JSON.stringify({ email_or_username: invitee, role: inviteRole }),
       });

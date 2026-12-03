@@ -3,88 +3,23 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, ApiUser, apiRequest } from "@/lib/api";
-
-type DashboardPayload = {
-  user: ApiUser;
-  organization_count: number;
-  organization_roles: string[];
-  learning_paths_enrolled: number;
-  completed_learning_modules: number;
-  challenge_status: "unavailable" | "available";
-  notice: string;
-};
-
-type LearningPath = {
-  id: string;
-  slug: string;
-  title: string;
-  description: string;
-  category: string;
-  difficulty: string;
-  thumbnail: string | null;
-};
-
-type LearningEnrollment = {
-  id: string;
-  path: LearningPath;
-  progress_percent: number;
-  completed_modules: number;
-  total_modules: number;
-  completed: boolean;
-  last_accessed_at: string | null;
-  created_at: string;
-};
-
-type Activity = {
-  id: string;
-  event_type: string;
-  description: string;
-  created_at: string;
-};
-
-type Notification = {
-  id: string;
-  title: string;
-  message: string;
-  read_at: string | null;
-  created_at: string;
-};
+import { ApiError, apiRequest } from "@/shared/api/client";
+import type {
+  ApiUser,
+  DashboardResponse as DashboardPayload,
+  ItemsResponse,
+  UserActivity as Activity,
+  UserNotification as Notification,
+} from "@/shared/api/contracts";
+import type { LearningEnrollment, LearningPath } from "@/modules/academy/contracts";
+import type { ActiveSession } from "@/security/contracts";
+import type {
+  AggregateStatistics,
+  PersonalStatistics,
+  StatisticsResponse,
+} from "@/modules/ctf/contracts";
 
 type Alert = { kind: "error" | "success"; text: string };
-type ActiveSession = {
-  id: string;
-  created_at: string;
-  expires_at: string;
-  current: boolean;
-};
-
-type StatisticsStatus = "available" | "stale" | "unavailable";
-type StatisticsResponse<T> = {
-  status: StatisticsStatus;
-  fetched_at: string | null;
-  message: string | null;
-  statistics: T | null;
-};
-type CategoryCount = { category: string; count: number };
-type PersonalStatistics = {
-  solved_challenges: number;
-  submission_count: number;
-  successful_submissions: number;
-  available_challenges: number;
-  category_progress: { category: string; solved: number; available: number }[];
-  recent_solves: { challenge_name: string; category: string; solved_at: string }[];
-};
-type AggregateStatistics = {
-  published_challenges: number;
-  total_submissions: number;
-  total_solves: number;
-  category_distribution: CategoryCount[];
-  difficulty_distribution: CategoryCount[];
-  difficulty_metadata_available: boolean;
-  most_solved_challenges: { challenge_name: string; category: string; solves: number }[];
-  recent_solve_activity_available: boolean;
-};
 
 function StatisticsStatusNote({
   result,
@@ -279,10 +214,10 @@ export default function Dashboard() {
   useEffect(() => {
     Promise.all([
       apiRequest<DashboardPayload>("/users/me/dashboard"),
-      apiRequest<{ items: LearningEnrollment[] }>("/users/me/learning-enrollments"),
-      apiRequest<{ items: LearningPath[] }>("/users/me/learning-paths"),
-      apiRequest<{ items: Activity[] }>("/users/me/dashboard/recent-activities"),
-      apiRequest<{ items: Notification[] }>("/users/me/notifications?page_size=5"),
+      apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments"),
+      apiRequest<ItemsResponse<LearningPath>>("/users/me/learning-paths"),
+      apiRequest<ItemsResponse<Activity>>("/users/me/dashboard/recent-activities"),
+      apiRequest<ItemsResponse<Notification>>("/users/me/notifications?page_size=5"),
     ])
       .then(([dashboard, learning, paths, activity, notification]) => {
         setData(dashboard);
@@ -312,7 +247,7 @@ export default function Dashboard() {
     setError("");
     try {
       await apiRequest(`/users/me/learning-paths/${pathId}/enroll`, { method: "POST" });
-      const learning = await apiRequest<{ items: LearningEnrollment[] }>("/users/me/learning-enrollments");
+      const learning = await apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments");
       setEnrollments(learning.items);
       setActiveSection("learning");
     } catch (reason) {
@@ -448,7 +383,7 @@ export function ProfileSettings() {
   const [busy, setBusy] = useState(false);
 
   const loadSessions = useCallback(async () => {
-    const response = await apiRequest<{ items: ActiveSession[] }>("/users/me/settings/sessions");
+    const response = await apiRequest<ItemsResponse<ActiveSession>>("/users/me/settings/sessions");
     setSessions(response.items);
     setSessionsError("");
   }, []);
@@ -469,7 +404,7 @@ export function ProfileSettings() {
         });
       })
       .catch(() => router.replace("/login?next=/profile"));
-    void apiRequest<{ items: ActiveSession[] }>("/users/me/settings/sessions")
+    void apiRequest<ItemsResponse<ActiveSession>>("/users/me/settings/sessions")
       .then((response) => {
         setSessions(response.items);
         setSessionsError("");

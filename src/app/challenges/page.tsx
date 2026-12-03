@@ -3,55 +3,14 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, apiRequest, apiUrl } from "@/lib/api";
+import { ApiError, apiRequest, apiUrl } from "@/shared/api/client";
+import type {
+  AttemptResult,
+  ChallengeDetail,
+  ChallengeHint,
+  ChallengePage,
+} from "@/modules/ctf/contracts";
 import SafeMarkdown from "@/components/markdown/SafeMarkdown";
-
-type ChallengeSummary = {
-  id: number;
-  name: string;
-  category: string;
-  value: number;
-  type: string;
-  solves: number | null;
-  solved_by_me: boolean;
-  tags: string[];
-  difficulty: string | null;
-};
-
-type ChallengeHint = {
-  id: number;
-  title: string;
-  cost: number;
-  content: string | null;
-};
-
-type ChallengeDetail = ChallengeSummary & {
-  description: string;
-  files: { index: number; name: string }[];
-  hints: ChallengeHint[];
-  attempts: number | null;
-};
-
-type ChallengePage = {
-  items: ChallengeSummary[];
-  page: number;
-  per_page: number;
-  total: number;
-  pages: number;
-  categories: string[];
-  difficulties: string[];
-};
-
-type AttemptResult = {
-  status:
-    | "correct"
-    | "incorrect"
-    | "already_solved"
-    | "ratelimited"
-    | "paused"
-    | "partial"
-    | "unknown";
-};
 
 const PAGE_SIZE = 12;
 

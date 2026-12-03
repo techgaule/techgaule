@@ -45,6 +45,11 @@ def add_learning_path(db):
 def test_dashboard_learning_enrollment_and_progress_are_user_scoped(api):
     client, sender, Session = api
     register_and_verify(client, sender)
+    current_user = client.get("/api/v1/auth/me")
+    dashboard = client.get("/api/v1/users/me/dashboard")
+    assert current_user.status_code == dashboard.status_code == 200
+    assert dashboard.json()["user"] == current_user.json()
+
     with Session() as db:
         path, _ = add_learning_path(db)
         db.commit()
