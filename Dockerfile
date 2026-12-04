@@ -13,6 +13,11 @@ ARG NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
 ARG NEXT_PUBLIC_CTFD_URL=http://localhost:8001
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 ENV NEXT_PUBLIC_CTFD_URL=${NEXT_PUBLIC_CTFD_URL}
+# Next.js bakes rewrites into the build, so the API address that /api/v1 requests
+# are forwarded to must be known here. Set it to the API's /api/v1 base URL, e.g.
+# https://techgaule-api.onrender.com/api/v1. An empty value disables forwarding.
+ARG API_UPSTREAM_URL=
+ENV API_UPSTREAM_URL=${API_UPSTREAM_URL}
 RUN pnpm build
 
 FROM node:22-bookworm-slim AS runner

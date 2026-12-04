@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 import uuid
 
@@ -6,7 +7,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session as OrmSession
 
-from app.models import ChallengeDraft, ChallengePublishAttempt, User
+from app.models import ChallengeDraft, ChallengePublishAttempt
 
 
 def test_initial_migration_creates_auth_rbac_and_organization_schema():
@@ -121,14 +122,27 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
                 "archived",
             )
         }
+        # Insert the owner with plain SQL: the ORM User model describes the latest
+        # schema, which has columns (such as google_subject) that this older
+        # revision does not have yet.
+        owner_id = uuid.uuid4()
+        created_at = datetime.now(timezone.utc).isoformat(sep=" ")
+        connection.execute(
+            text(
+                "INSERT INTO users "
+                "(id, username, email, password_hash, status, created_at, updated_at) "
+                "VALUES (:id, :username, :email, :password_hash, 'active', "
+                ":created_at, :created_at)"
+            ),
+            {
+                "id": owner_id.hex,
+                "username": "migration-owner",
+                "email": "migration-owner@example.com",
+                "password_hash": "not-a-real-password-hash",
+                "created_at": created_at,
+            },
+        )
         with OrmSession(bind=connection) as session:
-            user = User(
-                username="migration-owner",
-                email="migration-owner@example.com",
-                password_hash="not-a-real-password-hash",
-            )
-            session.add(user)
-            session.flush()
             drafts = [
                 ChallengeDraft(
                     id=draft_id,
@@ -141,7 +155,7 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
                     prerequisites=[],
                     challenge_type="standard",
                     point_value=100,
-                    author_id=user.id,
+                    author_id=owner_id,
                     status=draft_status,
                     publish_status=(
                         "pending"
@@ -161,7 +175,7 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
             session.add(
                 ChallengePublishAttempt(
                     draft_id=draft_ids["reconciliation_required"],
-                    actor_user_id=user.id,
+                    actor_user_id=owner_id,
                     attempt_number=1,
                     outcome="outcome_unknown",
                     error_code="ctfd_outcome_unknown",
