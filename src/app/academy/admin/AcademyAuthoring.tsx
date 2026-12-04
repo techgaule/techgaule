@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ApiError, apiRequest } from "@/shared/api/client";
 import type { AuthoringModule } from "@/modules/academy/contracts";
 
 type Items<T> = { items: T[] };
 
 export default function AcademyAuthoring() {
+  const router = useRouter();
   const [modules, setModules] = useState<AuthoringModule[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -23,13 +25,13 @@ export default function AcademyAuthoring() {
       })
       .catch((reason: unknown) => {
         if (reason instanceof ApiError && reason.status === 401) {
-          window.location.assign("/login?next=/academy/admin");
+          router.replace("/login?next=/academy/admin");
           return;
         }
         setError(reason instanceof Error ? reason.message : "Academy content could not be loaded.");
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [router]);
 
   async function save(module: AuthoringModule) {
     setBusyId(module.id);
