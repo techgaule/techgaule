@@ -111,11 +111,25 @@ def test_login_logout_and_protected_endpoint(api):
     logout = client.post("/api/v1/auth/logout", headers=csrf(client))
     assert logout.status_code == 204
     assert client.get("/api/v1/auth/me").status_code == 401
+    assert client.post("/api/v1/auth/logout", headers=csrf(client)).status_code == 204
     assert client.post(
         "/api/v1/auth/login",
         headers=csrf(client),
         json={"login": "learner", "password": "incorrect"},
     ).status_code == 401
+
+
+def test_google_sign_in_is_disabled_until_a_client_id_is_configured(api, monkeypatch):
+    from app.config import Settings
+
+    client, _, _ = api
+    monkeypatch.setattr("app.api.routes.auth.get_settings", lambda: Settings(google_client_id=None))
+
+    assert client.get("/api/v1/auth/google/config").json() == {
+        "enabled": False,
+        "client_id": None,
+    }
+    assert client.get("/api/v1/auth/google/nonce").status_code == 404
 
 
 def test_password_reset_is_single_use_and_revokes_sessions(api):

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "staging", "production"] = "development"
     database_url: str = "sqlite:///./techgaule.db"
     secret_key: str = ""
+    google_client_id: str | None = None
     frontend_origin: str = "http://localhost:3000"
     allowed_origins: str = "http://localhost:3000"
     cookie_secure: bool = False

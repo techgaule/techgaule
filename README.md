@@ -1193,6 +1193,17 @@ Testing should include:
 
 # 23. DEPLOYMENT AND INFRASTRUCTURE
 
+## Google sign-in setup
+
+Google sign-in uses the Google Identity Services button and verifies each ID token on the API server. To enable it:
+
+1. Create a Web application OAuth client in Google Cloud Console.
+2. Add the site's exact origins to Authorized JavaScript origins, including `https://techgauch.tech` and `https://techgaule.onrender.com` (and `http://localhost:3000` for local development).
+3. Set the OAuth client ID as `GOOGLE_CLIENT_ID` on the `techgaule-api` service in Render. The value is public client configuration; do not put a client secret in the frontend.
+4. Deploy the API and frontend. The Google button appears when the API reports that the client ID is configured.
+
+The first Google sign-in creates an account only after the user accepts the Terms of Service and Privacy Policy. Existing verified TechGaule accounts can connect Google sign-in using the same verified email. If this setting is absent, email and password sign-in remain available.
+
 Initial environments:
 
 Development:

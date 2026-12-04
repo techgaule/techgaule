@@ -1,7 +1,13 @@
 import logging
+import re
+import secrets
+from hmac import compare_digest
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2 import id_token
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -34,6 +40,7 @@ from app.models import (
 from app.modules.identity.presenters import user_response
 from app.schemas import (
     LoginRequest,
+    GoogleSignInRequest,
     PasswordChangeRequest,
     PasswordResetConfirmRequest,
     PasswordResetRequest,
@@ -412,17 +419,176 @@ def login(
     return user_response(db, user)
 
 
+@router.get("/google/config")
+def google_sign_in_config() -> dict[str, str | bool | None]:
+    client_id = get_settings().google_client_id
+    return {"enabled": bool(client_id), "client_id": client_id}
+
+
+@router.get("/google/nonce")
+def issue_google_nonce(response: Response) -> dict[str, str]:
+    if not get_settings().google_client_id:
+        raise HTTPException(status_code=404, detail="Google sign-in is not configured.")
+    nonce = generate_token()
+    response.set_cookie("tg_google_nonce", nonce, max_age=600, **cookie_options())
+    response.headers["Cache-Control"] = "no-store"
+    return {"nonce": nonce}
+
+
+def _new_google_username(db: Session, email: str) -> str:
+    local_part = email.split("@", 1)[0].lower()
+    stem = re.sub(r"[^a-z0-9_.-]", "", local_part).strip("._-") or "learner"
+    stem = stem[:23]
+    for _ in range(8):
+        candidate = f"{stem}-{secrets.token_hex(4)}"
+        if db.scalar(select(User.id).where(User.username == candidate)) is None:
+            return candidate
+    raise HTTPException(status_code=503, detail="Could not create an account. Please try again.")
+
+
+@router.post("/google", response_model=UserResponse)
+def google_sign_in(
+    payload: GoogleSignInRequest,
+    request: Request,
+    response: Response,
+    _: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    settings = get_settings()
+    client_id = settings.google_client_id
+    nonce = request.cookies.get("tg_google_nonce", "")
+    if not client_id or not nonce:
+        raise HTTPException(status_code=401, detail="Google sign-in expired. Please try again.")
+
+    client_hash = _client_hash(request)
+    if _is_limited(
+        db,
+        action="google_login",
+        identifier=client_hash,
+        client_hash=client_hash,
+        limit=LOGIN_LIMIT,
+        window=LOGIN_WINDOW,
+    ):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again later.")
+
+    try:
+        claims = id_token.verify_oauth2_token(
+            payload.credential,
+            GoogleRequest(timeout=5),
+            audience=client_id,
+        )
+    except (ValueError, GoogleAuthError, OSError) as exc:
+        logger.info("Google sign-in token verification failed: %s", type(exc).__name__)
+        _record_attempt(
+            db,
+            action="google_login",
+            identifier=client_hash,
+            client_hash=client_hash,
+            succeeded=False,
+        )
+        db.commit()
+        raise HTTPException(status_code=401, detail="Unable to verify Google sign-in. Please try again.") from exc
+
+    if not compare_digest(str(claims.get("nonce", "")), nonce):
+        raise HTTPException(status_code=401, detail="Google sign-in expired. Please try again.")
+    subject = claims.get("sub")
+    email = str(claims.get("email", "")).strip().lower()
+    if not subject or not email or claims.get("email_verified") is not True:
+        raise HTTPException(status_code=401, detail="Google must verify your email address to sign in.")
+
+    user = db.scalar(select(User).where(User.google_subject == subject))
+    created_account = False
+    if user is None:
+        user = db.scalar(select(User).where(func.lower(User.email) == email))
+        if user is not None:
+            if user.email_verified_at is None:
+                raise HTTPException(status_code=409, detail="Verify your email before connecting Google sign-in.")
+            if user.google_subject and user.google_subject != subject:
+                raise HTTPException(status_code=409, detail="This account is connected to another Google account.")
+            user.google_subject = subject
+        else:
+            if not payload.accept_terms:
+                raise HTTPException(status_code=400, detail="Accept the Terms of Service and Privacy Policy to create your account.")
+            role = db.scalar(select(Role).where(Role.scope == "platform", Role.name == "user"))
+            if role is None:
+                raise HTTPException(status_code=503, detail="Authentication roles are not initialized.")
+            user = User(
+                username=_new_google_username(db, email),
+                email=email,
+                password_hash=hash_password(generate_token()),
+                google_subject=subject,
+                email_verified_at=utcnow(),
+            )
+            created_account = True
+            db.add(user)
+            db.flush()
+            display_name = str(claims.get("name") or email.split("@", 1)[0]).strip()[:120]
+            picture = claims.get("picture")
+            safe_picture = picture if isinstance(picture, str) and picture.startswith("https://") else None
+            db.add(UserProfile(user_id=user.id, full_name=display_name or "TechGaule learner", profile_picture_url=safe_picture))
+            db.add(UserRole(user_id=user.id, role_id=role.id))
+            db.add(Notification(
+                user_id=user.id,
+                title="Welcome to TechGaule",
+                message="Your account is ready. Start learning and practicing.",
+            ))
+            db.add(UserActivity(
+                user_id=user.id,
+                event_type="auth.registration",
+                description="Created a TechGaule account with Google",
+                metadata_json=None,
+            ))
+
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="This account is not available.")
+
+    now = utcnow()
+    user.last_login_at = now
+    _record_attempt(
+        db,
+        action="google_login",
+        identifier=email,
+        client_hash=client_hash,
+        succeeded=True,
+    )
+    db.add(AuditLog(actor_user_id=user.id, event_type="auth.google_registration" if created_account else "auth.google_login"))
+    if created_account:
+        db.add(UserActivity(
+            user_id=user.id,
+            event_type="auth.login",
+            description="Signed in with Google",
+            metadata_json=None,
+        ))
+    session_token, csrf_token, _session = _new_session(db, user)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        logger.info("Google sign-in could not link an identity due to a unique account conflict.")
+        raise HTTPException(status_code=409, detail="This Google account could not be connected. Sign in with your existing account.") from exc
+    db.refresh(user)
+    _set_auth_cookies(response, session_token, csrf_token)
+    response.delete_cookie("tg_google_nonce", path="/", secure=settings.cookie_secure, httponly=True, samesite="lax")
+    response.headers["Cache-Control"] = "no-store"
+    return user_response(db, user)
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
+    request: Request,
     response: Response,
-    session: UserSession = Depends(get_current_session),
-    user: User = Depends(get_current_user),
     _: None = Depends(require_csrf),
     db: Session = Depends(get_db),
 ) -> Response:
-    session.revoked_at = utcnow()
-    db.add(AuditLog(actor_user_id=user.id, event_type="auth.logout"))
-    db.commit()
+    session_token = request.cookies.get(SESSION_COOKIE)
+    if session_token:
+        session = db.scalar(
+            select(UserSession).where(UserSession.token_hash == digest_token(session_token))
+        )
+        if session and session.revoked_at is None:
+            session.revoked_at = utcnow()
+            db.add(AuditLog(actor_user_id=session.user_id, event_type="auth.logout"))
+            db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/", secure=get_settings().cookie_secure, httponly=True, samesite="lax")
     response.delete_cookie(CSRF_COOKIE, path="/", secure=get_settings().cookie_secure, httponly=True, samesite="lax")
     response.status_code = status.HTTP_204_NO_CONTENT

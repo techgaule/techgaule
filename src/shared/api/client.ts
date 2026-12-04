@@ -13,13 +13,22 @@ export class ApiError extends Error {
 }
 
 function apiBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
-  const base = (configured || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+  const production = process.env.NODE_ENV === "production";
+  const configured = production ? "" : process.env.NEXT_PUBLIC_API_URL?.trim();
+  const base = (configured || (production ? "/api/v1" : "http://localhost:8000/api/v1")).replace(/\/+$/, "");
   return base.endsWith("/api/v1") ? base : `${base}/api/v1`;
 }
 
 export function apiUrl(path: string): string {
   return `${apiBaseUrl()}${path}`;
+}
+
+async function fetchApi(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch {
+    throw new ApiError("Could not reach the TechGaule service. Please try again shortly.", 0);
+  }
 }
 
 async function responseError(response: Response): Promise<ApiError> {
@@ -55,7 +64,7 @@ export async function apiRequest<T>(
   }
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const csrfResponse = await fetch(apiUrl("/auth/csrf"), {
+    const csrfResponse = await fetchApi(apiUrl("/auth/csrf"), {
       credentials: "include",
       cache: "no-store",
     });
@@ -66,7 +75,7 @@ export async function apiRequest<T>(
     headers.set("X-CSRF-Token", csrf.csrf_token);
   }
 
-  const response = await fetch(apiUrl(path), {
+  const response = await fetchApi(apiUrl(path), {
     ...init,
     method,
     headers,

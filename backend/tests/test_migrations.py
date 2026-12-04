@@ -50,6 +50,12 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
             "challenge_draft_attachments",
             "challenge_publish_attempts",
         }.issubset(tables)
+        user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
+        assert "google_subject" in user_columns
+        assert any(
+            index["name"] == "ix_users_google_subject" and index["unique"]
+            for index in inspect(connection).get_indexes("users")
+        )
         role_count = connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one()
         assert role_count == 15
         assert connection.execute(

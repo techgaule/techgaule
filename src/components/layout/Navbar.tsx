@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import ButtonLink from "@/components/ui/ButtonLink";
 import BrandLogo from "@/components/layout/BrandLogo";
+import { apiRequest } from "@/shared/api/client";
 
 const navigation = [
   { label: "Home", href: "/#home" },
@@ -17,10 +19,60 @@ const navigation = [
 ];
 
 export default function Navbar() {
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    apiRequest("/auth/me")
+      .then(() => active && setSignedIn(true))
+      .catch(() => active && setSignedIn(false))
+      .finally(() => active && setSessionChecked(true));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function closeMenu() {
     setMenuOpen(false);
+  }
+
+  async function signOut() {
+    setSigningOut(true);
+    setSignOutError("");
+    try {
+      const response = await fetch("/api/logout", { method: "POST", credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) throw new Error("Sign out failed.");
+      setSignedIn(false);
+      closeMenu();
+      router.replace("/");
+      router.refresh();
+    } catch {
+      setSignOutError("Could not sign out. Please try again.");
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  function accountActions() {
+    if (!sessionChecked) return null;
+    return signedIn ? (
+      <>
+        <Link className="nav-sign-in" href="/dashboard" onClick={closeMenu}>Dashboard</Link>
+        <button className="nav-sign-in nav-sign-out" type="button" onClick={() => void signOut()} disabled={signingOut}>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+      </>
+    ) : (
+      <>
+        <Link className="nav-sign-in" href="/login" onClick={closeMenu}>Sign In</Link>
+        <ButtonLink href="/register" className="nav-get-started" onClick={closeMenu}>Get Started</ButtonLink>
+      </>
+    );
   }
 
   return (
@@ -50,13 +102,9 @@ export default function Navbar() {
           </nav>
 
           <div className="nav-actions">
-            <Link className="nav-sign-in" href="/login">
-              Sign In
-            </Link>
-            <ButtonLink href="/register" className="nav-get-started">
-              Get Started
-            </ButtonLink>
+            {accountActions()}
           </div>
+          {signOutError ? <p className="auth-alert auth-alert-error nav-sign-out-error" role="alert">{signOutError}</p> : null}
 
           <button
             className="menu-toggle"
@@ -88,17 +136,9 @@ export default function Navbar() {
             </Link>
           ))}
           <div className="mobile-nav-actions">
-            <Link className="nav-sign-in" href="/login" onClick={closeMenu}>
-              Sign In
-            </Link>
-            <ButtonLink
-              href="/register"
-              className="nav-get-started"
-              onClick={closeMenu}
-            >
-              Get Started
-            </ButtonLink>
+            {accountActions()}
           </div>
+          {signOutError ? <p className="auth-alert auth-alert-error nav-sign-out-error" role="alert">{signOutError}</p> : null}
         </nav>
       </div>
     </header>

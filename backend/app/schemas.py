@@ -76,6 +76,11 @@ class LoginRequest(APIModel):
     password: Annotated[str, Field(min_length=1, max_length=128)]
 
 
+class GoogleSignInRequest(APIModel):
+    credential: Annotated[str, Field(min_length=20, max_length=8192)]
+    accept_terms: bool = False
+
+
 class PasswordResetRequest(APIModel):
     email: EmailStr
 

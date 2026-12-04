@@ -24,7 +24,7 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: NEXT_PUBLIC_API_URL
+      - key: API_UPSTREAM_URL
         value: https://api.techgauch.tech/api/v1
       - key: NEXT_PUBLIC_CTFD_URL
         value: https://ctf.techgauch.tech
@@ -61,7 +61,9 @@ services:
       - key: FRONTEND_ORIGIN
         value: https://techgauch.tech
       - key: ALLOWED_ORIGINS
-        value: https://techgauch.tech
+        value: https://techgauch.tech,https://techgaule.onrender.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: CTFD_PUBLIC_URL
         value: https://ctf.techgauch.tech
       - key: CTFD_INTERNAL_URL

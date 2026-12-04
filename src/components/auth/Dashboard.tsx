@@ -236,7 +236,12 @@ export default function Dashboard() {
     setBusy(true);
     setError("");
     try {
-      await apiRequest<void>("/auth/logout", { method: "POST" });
+      const response = await fetch("/api/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Sign out failed. Please try again.");
       router.replace("/login");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Sign out failed.");

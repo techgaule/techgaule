@@ -331,6 +331,28 @@ button {
   color: var(--green-dark);
 }
 
+.nav-sign-out {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.nav-sign-out:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.nav-sign-out-error {
+  position: absolute;
+  right: 20px;
+  top: calc(100% + 4px);
+  z-index: 2;
+  margin: 0;
+  padding: 7px 10px;
+  background: var(--color-page);
+}
+
 .nav-get-started {
   min-height: 42px;
   padding-inline: 15px;
@@ -2112,6 +2134,38 @@ button {
 .account-form button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-secondary-text);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--color-border);
+  content: "";
+}
+
+.google-sign-in {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-height: 42px;
+}
+
+.google-sign-in-button {
+  min-height: 40px;
+}
+
+.google-sign-in .auth-alert {
+  width: 100%;
 }
 
 .auth-alert {

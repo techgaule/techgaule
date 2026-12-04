@@ -10,6 +10,22 @@ function jsonResponse(value, status = 200) {
   });
 }
 
+test("production API calls stay same-origin when a legacy API URL is still set", () => {
+  const previousEnvironment = process.env.NODE_ENV;
+  const previousApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  process.env.NODE_ENV = "production";
+  process.env.NEXT_PUBLIC_API_URL = "https://api.example.test/api/v1";
+
+  try {
+    assert.equal(apiUrl("/auth/me"), "/api/v1/auth/me");
+  } finally {
+    if (previousEnvironment === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnvironment;
+    if (previousApiUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+    else process.env.NEXT_PUBLIC_API_URL = previousApiUrl;
+  }
+});
+
 test("GET requests include cookies, disable caching, and do not request CSRF", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (input, init) => {

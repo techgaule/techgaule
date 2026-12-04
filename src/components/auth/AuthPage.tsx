@@ -5,6 +5,7 @@ import type { FormEvent, ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AuthShell from "@/components/auth/AuthShell";
+import GoogleSignInButton from "@/components/auth/GoogleSignInButton";
 import { apiRequest } from "@/shared/api/client";
 
 export type AuthMode = "login" | "register" | "forgot" | "reset" | "verify";
@@ -138,6 +139,26 @@ export default function AuthPage({ mode }: AuthPageProps) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const verifyStarted = useRef(false);
+
+  useEffect(() => {
+    if (mode !== "login" && mode !== "register") return;
+    let active = true;
+    apiRequest("/auth/me").then(() => {
+      if (!active) return;
+      const requested = new URLSearchParams(window.location.search).get("next");
+      let destination = "/dashboard";
+      if (requested?.startsWith("/") && !requested.startsWith("//") && !requested.includes("\\")) {
+        const parsed = new URL(requested, window.location.origin);
+        if (parsed.origin === window.location.origin) destination = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+      router.replace(destination);
+    }).catch(() => {
+      // A logged-out or offline visitor should still be able to use the form.
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, router]);
 
   useEffect(() => {
     if (mode !== "verify" || verifyStarted.current) {
@@ -310,6 +331,23 @@ export default function AuthPage({ mode }: AuthPageProps) {
         ) : null}
 
         {mode === "login" ? (
+          <>
+            <label className="auth-checkbox" htmlFor="google-accept-terms">
+              <input
+                type="checkbox"
+                id="google-accept-terms"
+                checked={values.accept_terms}
+                onChange={(event) => setValue("accept_terms", event.target.checked)}
+              />
+              <span>If you are new here, you agree to the Terms of Service and Privacy Policy to create an account with Google.</span>
+            </label>
+            <p className="auth-terms-links">
+              <Link href="/terms">Terms of Service</Link>{" · "}<Link href="/privacy">Privacy Policy</Link>
+            </p>
+          </>
+        ) : null}
+
+        {mode === "login" ? (
           <Field
             id="login"
             label="Email or username"
@@ -395,6 +433,13 @@ export default function AuthPage({ mode }: AuthPageProps) {
                 Continue to sign in
               </Link>
             ) : null}
+          </>
+        ) : null}
+
+        {mode === "login" || mode === "register" ? (
+          <>
+            <div className="auth-divider" aria-hidden="true"><span>or</span></div>
+            <GoogleSignInButton acceptTerms={values.accept_terms} requireTerms={mode === "register"} />
           </>
         ) : null}
 
