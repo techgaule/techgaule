@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://techgaule.tech"),
   title: "TechGaule — Learn. Practice. Think Like a Defender.",
   description:
     "Build practical cybersecurity skills with guided learning, hands-on labs, and CTF challenges from Nepal's cybersecurity learning community.",
