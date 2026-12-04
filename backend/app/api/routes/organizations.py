@@ -646,7 +646,7 @@ def create_organization_invitation(
         db.rollback()
         raise HTTPException(status_code=409, detail="A pending invitation already exists for this email.")
     settings = get_settings()
-    if settings.smtp_host and settings.smtp_from_email:
+    if settings.brevo_api_key and settings.mail_from:
         try:
             _invite_email(
                 EmailSender(settings),
@@ -666,7 +666,7 @@ def create_organization_invitation(
     _log_org(db, org.id, user.id, "organization.member_invited", "Organization invitation created")
     db.commit()
     result = {"id": invitation.id, "status": invitation.status, "expires_at": invitation.expires_at}
-    if not settings.smtp_host and settings.environment == "development":
+    if not settings.brevo_api_key and settings.environment == "development":
         result["development_token"] = raw_token
     return result
 
@@ -1171,7 +1171,7 @@ def create_team_invitation(
         db.rollback()
         raise HTTPException(status_code=409, detail="A pending team invitation already exists.")
     settings = get_settings()
-    if settings.smtp_host and settings.smtp_from_email:
+    if settings.brevo_api_key and settings.mail_from:
         try:
             _invite_email(
                 EmailSender(settings),
@@ -1189,7 +1189,7 @@ def create_team_invitation(
     _log_org(db, org.id, user.id, "team.member_invited", f"Team invitation created for {team.name}")
     db.commit()
     response = {"id": invitation.id, "status": invitation.status, "expires_at": invitation.expires_at}
-    if not settings.smtp_host and settings.environment == "development":
+    if not settings.brevo_api_key and settings.environment == "development":
         response["development_token"] = token
     return response
 

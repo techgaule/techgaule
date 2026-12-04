@@ -1,8 +1,13 @@
-import smtplib
-import ssl
-from email.message import EmailMessage
+import logging
+from typing import Any
+
+import httpx
 
 from app.config import Settings
+
+logger = logging.getLogger(__name__)
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 class EmailDeliveryError(RuntimeError):
@@ -15,36 +20,34 @@ class EmailSender:
 
     def send(self, recipient: str, subject: str, text: str) -> None:
         settings = self.settings
-        if not all(
-            [
-                settings.smtp_host,
-                settings.smtp_from_email,
-                settings.smtp_username,
-                settings.smtp_password,
-            ]
-        ):
-            raise EmailDeliveryError("SMTP email delivery is not configured.")
+        api_key = (settings.brevo_api_key or "").strip()
+        sender_email = (settings.mail_from or "").strip()
+        if not api_key or not sender_email:
+            raise EmailDeliveryError("Brevo email delivery is not configured.")
 
-        message = EmailMessage()
-        message["Subject"] = subject
-        message["From"] = settings.smtp_from_email
-        message["To"] = recipient
-        message.set_content(text)
+        payload: dict[str, Any] = {
+            "sender": {"name": "TechGaule", "email": sender_email},
+            "to": [{"email": recipient}],
+            "subject": subject,
+            "htmlContent": f"<p>{text}</p>",
+            "textContent": text,
+        }
+        headers = {
+            "accept": "application/json",
+            "api-key": api_key,
+            "content-type": "application/json",
+        }
 
+        timeout = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
         try:
-            if settings.smtp_use_tls:
-                with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-                    smtp.starttls(context=ssl.create_default_context())
-                    smtp.login(settings.smtp_username, settings.smtp_password)
-                    smtp.send_message(message)
-            else:
-                with smtplib.SMTP_SSL(
-                    settings.smtp_host,
-                    settings.smtp_port,
-                    context=ssl.create_default_context(),
-                    timeout=10,
-                ) as smtp:
-                    smtp.login(settings.smtp_username, settings.smtp_password)
-                    smtp.send_message(message)
-        except (OSError, smtplib.SMTPException):
+            with httpx.Client(timeout=timeout) as client:
+                response = client.post(BREVO_API_URL, headers=headers, json=payload)
+        except httpx.HTTPError as exc:
+            logger.warning("Brevo email request failed: %s", type(exc).__name__)
+            raise EmailDeliveryError("Email provider could not deliver the message.") from None
+
+        if response.status_code not in (200, 201, 202):
+            logger.warning(
+                "Brevo API rejected email request with status %s.", response.status_code
+            )
             raise EmailDeliveryError("Email provider could not deliver the message.") from None

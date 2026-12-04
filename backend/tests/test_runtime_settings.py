@@ -34,10 +34,8 @@ def build_production_settings(**overrides) -> Settings:
             "postgresql+psycopg://techgaule:"
             f"{secrets.token_hex(32)}@postgres:5432/techgaule"
         ),
-        "smtp_host": "smtp.example.net",
-        "smtp_username": "techgaule",
-        "smtp_password": secrets.token_urlsafe(24),
-        "smtp_from_email": "noreply@techgaule.example",
+        "brevo_api_key": secrets.token_urlsafe(32),
+        "mail_from": "noreply@techgaule.example",
         "ctfd_public_url": "https://ctf.techgaule.example",
         "ctfd_integration_secret": secrets.token_hex(32),
         "ctfd_admin_token": secrets.token_hex(32),
@@ -103,9 +101,9 @@ def test_production_rejects_reused_secrets():
         validate_runtime_settings(settings)
 
 
-def test_production_requires_smtp_and_valid_flag_encryption_key():
-    with pytest.raises(RuntimeError, match="SMTP_HOST"):
-        validate_runtime_settings(build_production_settings(smtp_host=None))
+def test_production_requires_brevo_and_valid_flag_encryption_key():
+    with pytest.raises(RuntimeError, match="BREVO_API_KEY"):
+        validate_runtime_settings(build_production_settings(brevo_api_key=None))
 
     with pytest.raises(RuntimeError, match="Fernet key"):
         validate_runtime_settings(

@@ -1,67 +1,123 @@
-import smtplib
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+import httpx
 import pytest
 
 from app.config import get_settings
 from app.email import EmailDeliveryError, EmailSender
 
 
-def email_sender(use_tls: bool) -> EmailSender:
+def email_sender() -> EmailSender:
     settings = get_settings().model_copy(
         update={
-            "smtp_host": "smtp.example.test",
-            "smtp_port": 587 if use_tls else 465,
-            "smtp_username": "techgaule",
-            "smtp_password": "test-smtp-password",
-            "smtp_from_email": "noreply@example.test",
-            "smtp_use_tls": use_tls,
+            "brevo_api_key": "test-brevo-api-key",
+            "mail_from": "noreply@example.test",
         }
     )
     return EmailSender(settings)
 
 
-@pytest.mark.parametrize("use_tls", [True, False])
-def test_email_sender_uses_verified_tls_transport(use_tls):
-    client = MagicMock()
-    transport = MagicMock()
-    transport.__enter__.return_value = client
-    context = MagicMock()
-    sender = email_sender(use_tls)
-
-    transport_name = "SMTP" if use_tls else "SMTP_SSL"
-    with (
-        patch(f"app.email.smtplib.{transport_name}", return_value=transport) as constructor,
-        patch("app.email.ssl.create_default_context", return_value=context),
-    ):
-        sender.send("user@example.test", "Test", "Message")
-
-    if use_tls:
-        constructor.assert_called_once_with("smtp.example.test", 587, timeout=10)
-        client.starttls.assert_called_once_with(context=context)
-    else:
-        constructor.assert_called_once_with(
-            "smtp.example.test",
-            465,
-            context=context,
-            timeout=10,
-        )
-    client.login.assert_called_once_with("techgaule", "test-smtp-password")
-    client.send_message.assert_called_once()
+class FakeResponse:
+    def __init__(self, status_code: int = 202) -> None:
+        self.status_code = status_code
 
 
-def test_email_sender_suppresses_smtp_error_details():
-    client = MagicMock()
-    client.login.side_effect = smtplib.SMTPAuthenticationError(
-        535,
-        b"test-smtp-password must not appear in logs",
+class FakeClient:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.calls: list[dict[str, object]] = []
+
+    def post(
+        self,
+        url: str,
+        headers: dict[str, str],
+        json: dict[str, object],
+        timeout: httpx.Timeout | None = None,
+    ) -> FakeResponse:
+        self.calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return FakeResponse()
+
+    def __enter__(self) -> "FakeClient":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
+def test_email_sender_posts_to_brevo_with_api_key_header() -> None:
+    client = FakeClient()
+    sender = email_sender()
+
+    with patch("app.email.httpx.Client", return_value=client) as constructor:
+        sender.send("user@example.test", "Verify your email", "Use this link.")
+
+    constructor.assert_called_once()
+    assert isinstance(constructor.call_args.kwargs.get("timeout"), httpx.Timeout)
+    assert client.calls, "expected a POST call to be recorded"
+    call = client.calls[0]
+    assert call["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert call["headers"]["api-key"] == "test-brevo-api-key"
+    assert call["headers"]["accept"] == "application/json"
+    assert call["headers"]["content-type"] == "application/json"
+    assert call["json"]["sender"]["email"] == "noreply@example.test"
+    assert call["json"]["sender"]["name"] == "TechGaule"
+    assert call["json"]["to"] == [{"email": "user@example.test"}]
+    assert call["json"]["subject"] == "Verify your email"
+    assert call["json"]["htmlContent"] == "<p>Use this link.</p>"
+    assert call["json"]["textContent"] == "Use this link."
+
+
+def test_email_sender_raises_when_brevo_not_configured() -> None:
+    settings = get_settings().model_copy(update={"brevo_api_key": None, "mail_from": None})
+    sender = EmailSender(settings)
+
+    with pytest.raises(EmailDeliveryError):
+        sender.send("user@example.test", "Verify your email", "Use this link.")
+
+
+def test_email_sender_raises_when_brevo_api_key_missing() -> None:
+    settings = get_settings().model_copy(
+        update={"brevo_api_key": "", "mail_from": "noreply@example.test"}
     )
-    transport = MagicMock()
-    transport.__enter__.return_value = client
+    sender = EmailSender(settings)
 
-    with patch("app.email.smtplib.SMTP", return_value=transport):
+    with pytest.raises(EmailDeliveryError):
+        sender.send("user@example.test", "Verify your email", "Use this link.")
+
+
+def test_email_sender_raises_when_mail_from_missing() -> None:
+    settings = get_settings().model_copy(
+        update={"brevo_api_key": "test-brevo-api-key", "mail_from": ""}
+    )
+    sender = EmailSender(settings)
+
+    with pytest.raises(EmailDeliveryError):
+        sender.send("user@example.test", "Verify your email", "Use this link.")
+
+
+def test_email_sender_rejects_non_success_status_without_secret() -> None:
+    client = FakeClient()
+    sender = email_sender()
+
+    with patch("app.email.httpx.Client", return_value=client), patch.object(
+        client, "post", return_value=FakeResponse(status_code=401)
+    ):
         with pytest.raises(EmailDeliveryError) as error:
-            email_sender(use_tls=True).send("user@example.test", "Test", "Message")
+            sender.send("user@example.test", "Verify your email", "Use this link.")
 
-    assert "test-smtp-password" not in str(error.value)
+    assert "test-brevo-api-key" not in str(error.value)
+    assert error.value.__suppress_context__ is True
+
+
+def test_email_sender_suppresses_http_error_details() -> None:
+    sender = email_sender()
+
+    with patch(
+        "app.email.httpx.Client",
+        side_effect=httpx.ConnectError("boom"),
+    ):
+        with pytest.raises(EmailDeliveryError) as error:
+            sender.send("user@example.test", "Verify your email", "Use this link.")
+
+    assert "test-brevo-api-key" not in str(error.value)
     assert error.value.__suppress_context__ is True

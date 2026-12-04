@@ -135,27 +135,22 @@ def _validate_production_secrets(settings: Settings) -> None:
             raise RuntimeError(f"{name} must be independently generated.")
         unique_values.add(value)
 
-    smtp_values = {
-        "SMTP_HOST": settings.smtp_host,
-        "SMTP_USERNAME": settings.smtp_username,
-        "SMTP_PASSWORD": settings.smtp_password,
-        "SMTP_FROM_EMAIL": settings.smtp_from_email,
+    brevo_values = {
+        "BREVO_API_KEY": settings.brevo_api_key,
+        "MAIL_FROM": settings.mail_from,
     }
-    if any(not value or not value.strip() for value in smtp_values.values()):
+    if any(not value or not value.strip() for value in brevo_values.values()):
         raise RuntimeError(
-            "SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM_EMAIL "
-            "are required in production."
+            "BREVO_API_KEY and MAIL_FROM are required in production."
         )
     _validate_secret(
-        "SMTP_PASSWORD",
-        settings.smtp_password or "",
+        "BREVO_API_KEY",
+        settings.brevo_api_key or "",
         minimum_length=16,
         minimum_entropy=3.0,
     )
-    if settings.smtp_password in unique_values:
-        raise RuntimeError("SMTP_PASSWORD must be independently generated.")
-    if not 1 <= settings.smtp_port <= 65535:
-        raise RuntimeError("SMTP_PORT must be between 1 and 65535.")
+    if settings.brevo_api_key in unique_values:
+        raise RuntimeError("BREVO_API_KEY must be independently generated.")
 
 
 def validate_runtime_settings(settings: Settings) -> None:

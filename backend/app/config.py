@@ -22,12 +22,8 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:3000"
     cookie_secure: bool = False
     session_ttl_days: int = 7
-    smtp_host: str | None = None
-    smtp_port: int = 587
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    smtp_from_email: str | None = None
-    smtp_use_tls: bool = True
+    brevo_api_key: str | None = None
+    mail_from: str | None = None
     redis_url: str = "redis://redis:6379/0"
     avatar_storage_dir: str = "/var/lib/techgaule/avatars"
     avatar_max_bytes: int = 2 * 1024 * 1024
