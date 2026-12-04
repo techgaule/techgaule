@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import LearningPathScreen from "./LearningPathScreen";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Learning Path — TechGaule",
   description: "Continue your cybersecurity learning path with guided modules and hands-on practice from TechGaule.",
