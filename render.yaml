@@ -60,11 +60,6 @@ services:
         fromDatabase:
           name: techgaule-postgres
           property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: techgaule-redis
-          property: connectionString
       - key: FRONTEND_ORIGIN
         value: https://techgaule-web.onrender.com
       - key: ALLOWED_ORIGINS
@@ -103,12 +98,6 @@ services:
         sync: false
       - key: SMTP_USE_TLS
         value: "true"
-
-  - type: keyvalue
-    name: techgaule-redis
-    plan: starter
-    maxmemoryPolicy: noeviction
-    ipAllowList: []
 
   - type: web
     name: techgaule-ctfd

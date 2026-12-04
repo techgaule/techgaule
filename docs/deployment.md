@@ -33,10 +33,10 @@ access. Do not pass CTFd credentials or any secrets through frontend
 ## Render Blueprint
 
 The repository's `render.yaml` describes the Next.js web service, FastAPI API,
-CTFd service, two PostgreSQL databases, Redis-compatible Key Value services,
-and persistent upload storage. It uses paid Render plans so the databases and
-uploaded files are not ephemeral. Review Render's current plan prices before
-applying the Blueprint.
+CTFd service, two PostgreSQL databases, a Redis-compatible Key Value service
+for CTFd, and persistent upload storage. It uses paid Render plans so the
+databases and uploaded files are not ephemeral. Review Render's current plan
+prices before applying the Blueprint.
 
 1. Push the repository to GitHub and connect `techgaule/techgaule` to Render.
 2. In Render, create a new Blueprint from the repository's `main` branch and
