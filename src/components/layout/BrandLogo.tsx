@@ -9,7 +9,7 @@ export default function BrandLogo({ placement }: BrandLogoProps) {
     <span className={`brand-lockup brand-lockup-${placement}`}>
       <span className="brand-image">
         <Image
-          src="/assets/whorizental.jpg"
+          src="/assets/whorizental.png"
           alt=""
           fill
           priority={placement === "header"}

@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description:
     "Build practical cybersecurity skills with guided learning, hands-on labs, and CTF challenges from Nepal's cybersecurity learning community.",
   icons: {
-    icon: "/assets/favicon.jpg",
+    icon: "/assets/favicon.png",
   },
 };
 
