@@ -1,0 +1,160 @@
+databases:
+  - name: techgaule-postgres
+    databaseName: techgaule
+    user: techgaule
+    plan: basic-1gb
+    postgresMajorVersion: "17"
+
+  - name: techgaule-ctfd-postgres
+    databaseName: ctfd
+    user: ctfd
+    plan: basic-1gb
+    postgresMajorVersion: "17"
+
+services:
+  - type: web
+    name: techgaule-web
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
+    startCommand: pnpm start -- --hostname 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: techgaule-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_CTFD_URL
+        fromService:
+          type: web
+          name: techgaule-ctfd
+          envVarKey: RENDER_EXTERNAL_URL
+
+  - type: web
+    name: techgaule-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: ./
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: techgaule-api-data
+      mountPath: /var/lib/techgaule
+      sizeGB: 5
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: SESSION_TTL_DAYS
+        value: "7"
+      - key: PORT
+        value: "8000"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: techgaule-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: techgaule-redis
+          property: connectionString
+      - key: FRONTEND_ORIGIN
+        value: https://techgaule-web.onrender.com
+      - key: ALLOWED_ORIGINS
+        value: https://techgaule-web.onrender.com
+      - key: CTFD_PUBLIC_URL
+        fromService:
+          type: web
+          name: techgaule-ctfd
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: CTFD_INTERNAL_URL
+        fromService:
+          type: web
+          name: techgaule-ctfd
+          property: hostport
+      - key: CTFD_INTEGRATION_SECRET
+        generateValue: true
+      - key: CTFD_ADMIN_TOKEN
+        generateValue: true
+      - key: CTFD_HANDOFF_TTL_SECONDS
+        value: "60"
+      - key: CHALLENGE_FLAG_ENCRYPTION_KEY
+        generateValue: true
+      - key: AVATAR_STORAGE_DIR
+        value: /var/lib/techgaule/avatars
+      - key: CHALLENGE_DRAFT_STORAGE_DIR
+        value: /var/lib/techgaule/challenge-drafts
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_USE_TLS
+        value: "true"
+
+  - type: keyvalue
+    name: techgaule-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: web
+    name: techgaule-ctfd
+    runtime: docker
+    rootDir: ctfd
+    dockerfilePath: ./Dockerfile
+    dockerContext: ./
+    plan: starter
+    healthCheckPath: /
+    disk:
+      name: techgaule-ctfd-uploads
+      mountPath: /var/lib/ctfd/uploads
+      sizeGB: 5
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PORT
+        value: "8000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: techgaule-ctfd-postgres
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: techgaule-ctfd-redis
+          property: connectionString
+      - key: UPLOAD_FOLDER
+        value: /var/lib/ctfd/uploads
+      - key: TECHGAULE_API_HOSTPORT
+        fromService:
+          type: web
+          name: techgaule-api
+          property: hostport
+      - key: TECHGAULE_INTEGRATION_SECRET
+        fromService:
+          type: web
+          name: techgaule-api
+          envVarKey: CTFD_INTEGRATION_SECRET
+      - key: TECHGAULE_RETURN_URL
+        value: https://techgaule-web.onrender.com/ctf
+
+  - type: keyvalue
+    name: techgaule-ctfd-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

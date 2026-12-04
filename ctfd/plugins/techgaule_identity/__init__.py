@@ -21,9 +21,12 @@ from CTFd.utils.security.signing import hmac
 from CTFd.utils.user import authed, get_current_user
 
 
-API_URL = os.environ.get(
-    "TECHGAULE_API_URL", "http://api:8000/api/v1/ctfd/sso"
-).rstrip("/")
+API_HOSTPORT = os.environ.get("TECHGAULE_API_HOSTPORT", "").strip()
+API_URL = (
+    f"http://{API_HOSTPORT}/api/v1/ctfd/sso"
+    if API_HOSTPORT
+    else os.environ.get("TECHGAULE_API_URL", "http://api:8000/api/v1/ctfd/sso").rstrip("/")
+)
 INTEGRATION_SECRET = os.environ.get("TECHGAULE_INTEGRATION_SECRET", "")
 RETURN_URL = os.environ.get("TECHGAULE_RETURN_URL", "http://localhost:3000/ctf")
 REQUEST_TIMEOUT = 3
@@ -67,9 +70,27 @@ def _validate_config():
         raise RuntimeError(
             "CTFd TechGaule identity integration is not configured."
         ) from None
+    try:
+        api = urlsplit(API_URL)
+        api_port = api.port
+    except ValueError:
+        api = None
+        api_port = None
+    trusted_api_url = (
+        api is not None
+        and api.scheme == "http"
+        and api.hostname is not None
+        and "." not in api.hostname
+        and api_port == 8000
+        and api.username is None
+        and api.password is None
+        and api.path == "/api/v1/ctfd/sso"
+        and not api.query
+        and not api.fragment
+    )
     if (
         len(INTEGRATION_SECRET) < 32
-        or API_URL != TRUSTED_API_URL
+        or not trusted_api_url
         or parsed.hostname is None
         or parsed.scheme not in {"http", "https"}
         or not parsed.netloc
@@ -90,7 +111,7 @@ def _validate_config():
                 "CTFd DATABASE_URL must be a valid PostgreSQL connection URL."
             ) from None
         if (
-            parsed_database_url.drivername != "postgresql+psycopg2"
+            parsed_database_url.drivername not in {"postgresql", "postgresql+psycopg2"}
             or not parsed_database_url.host
             or not parsed_database_url.username
             or not parsed_database_url.password

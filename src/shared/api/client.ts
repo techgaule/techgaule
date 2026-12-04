@@ -14,7 +14,8 @@ export class ApiError extends Error {
 
 function apiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
-  return (configured || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+  const base = (configured || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+  return base.endsWith("/api/v1") ? base : `${base}/api/v1`;
 }
 
 export function apiUrl(path: string): string {

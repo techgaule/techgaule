@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 import math
+import re
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -70,6 +71,25 @@ def _is_https_origin(value: str) -> bool:
         )
     except ValueError:
         return False
+
+
+def _is_trusted_internal_ctfd_hostport(value: str) -> bool:
+    try:
+        parsed = urlsplit(value if "://" in value else f"//{value}")
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in {"", "http"}
+        and parsed.hostname is not None
+        and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", parsed.hostname) is not None
+        and port == 8000
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in {"", "/"}
+        and not parsed.query
+        and not parsed.fragment
+    )
 
 
 def _validate_production_secrets(settings: Settings) -> None:
@@ -156,7 +176,7 @@ def validate_runtime_settings(settings: Settings) -> None:
             raise RuntimeError("Production frontend and CORS origins must be HTTPS origins.")
         if not _is_https_origin(settings.ctfd_public_url):
             raise RuntimeError("CTFD_PUBLIC_URL must be an HTTPS origin in production.")
-        if settings.ctfd_internal_url.rstrip("/") != "http://ctfd:8000":
+        if not _is_trusted_internal_ctfd_hostport(settings.ctfd_internal_url):
             raise RuntimeError("CTFD_INTERNAL_URL must use the trusted internal CTFd service.")
     if settings.ctfd_integration_secret and len(settings.ctfd_integration_secret) < 32:
         raise RuntimeError("CTFD_INTEGRATION_SECRET must contain at least 32 characters.")

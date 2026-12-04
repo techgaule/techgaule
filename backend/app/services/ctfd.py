@@ -21,7 +21,8 @@ INTEGRATION_HEADER = "X-TechGaule-Integration-Key"
 class CtfdIntegrationClient:
     def __init__(self, settings: Settings):
         try:
-            parsed = urlsplit(settings.ctfd_internal_url)
+            value = settings.ctfd_internal_url
+            parsed = urlsplit(value if "://" in value else f"//{value}")
             parsed_port = parsed.port
         except ValueError as error:
             raise HTTPException(
@@ -30,8 +31,9 @@ class CtfdIntegrationClient:
             ) from error
         if (
             len(settings.ctfd_integration_secret) < 32
-            or parsed.scheme != "http"
-            or parsed.hostname != "ctfd"
+            or parsed.scheme not in {"", "http"}
+            or parsed.hostname is None
+            or "." in parsed.hostname
             or parsed_port != 8000
             or parsed.username
             or parsed.password
@@ -43,7 +45,7 @@ class CtfdIntegrationClient:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="CTFd integration is not configured.",
             )
-        self.base_url = "http://ctfd:8000"
+        self.base_url = f"http://{parsed.hostname}:{parsed_port}"
         self.integration_secret = settings.ctfd_integration_secret
 
     def request_json(self, endpoint: str, payload: dict) -> object:

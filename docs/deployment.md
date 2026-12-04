@@ -9,12 +9,14 @@ staging and live verification are still required.
 Set `ENVIRONMENT=production` and `COOKIE_SECURE=true`. Configure
 `FRONTEND_ORIGIN`, every comma-separated `ALLOWED_ORIGINS` entry,
 `CTFD_PUBLIC_URL`, and `CTFD_RETURN_URL` as HTTPS origins. Origins must not
-include credentials, paths, query strings, or fragments. The API only accepts
-the trusted internal CTFd URL `http://ctfd:8000`.
+include credentials, paths, query strings, or fragments. The API accepts the
+Compose hostname `http://ctfd:8000` or a private Render hostname and port
+provided by the Render Blueprint; it rejects dotted/public hostnames.
 
 The API requires:
 
 - `DATABASE_URL` using `postgresql+psycopg`, with a strong username password.
+  Render's PostgreSQL URL is normalized from `postgresql://` automatically.
 - Independently generated `SECRET_KEY`, `CTFD_INTEGRATION_SECRET`,
   `CTFD_ADMIN_TOKEN`, and `CHALLENGE_FLAG_ENCRYPTION_KEY`.
 - A valid Fernet key for `CHALLENGE_FLAG_ENCRYPTION_KEY`.
@@ -27,6 +29,38 @@ The CTFd service independently requires its own `SECRET_KEY` and PostgreSQL
 `CTFD_INTEGRATION_SECRET`. Use `CTFD_ADMIN_TOKEN` only for server-side API
 access. Do not pass CTFd credentials or any secrets through frontend
 `NEXT_PUBLIC_*` variables.
+
+## Render Blueprint
+
+The repository's `render.yaml` describes the Next.js web service, FastAPI API,
+CTFd service, two PostgreSQL databases, Redis-compatible Key Value services,
+and persistent upload storage. It uses paid Render plans so the databases and
+uploaded files are not ephemeral. Review Render's current plan prices before
+applying the Blueprint.
+
+1. Push the repository to GitHub and connect `techgaule/techgaule` to Render.
+2. In Render, create a new Blueprint from the repository's `main` branch and
+   select `render.yaml`.
+3. During initial setup, provide the five SMTP values requested by the
+   Blueprint. Keep the SMTP password and all generated secrets in Render.
+4. Apply the Blueprint and wait for PostgreSQL, Key Value, API, CTFd, and web
+   services to finish deploying. The API migrations run as its container
+   starts.
+5. Finish the CTFd first-run administrator setup. Create a CTFd API token and
+   replace the generated `CTFD_ADMIN_TOKEN` value on the API service with that
+   token. CTFd statistics and challenge publishing depend on this step.
+6. Register a TechGaule user and verify its email. Grant the first platform
+   administrator using the operator-only bootstrap command described below,
+   then remove the temporary bootstrap token.
+7. Verify email delivery, CTFd SSO, learning progress, challenge uploads,
+   backups, and database restore before inviting users.
+
+The Blueprint pins CTFd's PostgreSQL database to version 17, matching the
+existing Compose configuration. The repository still marks CTFd/PostgreSQL
+compatibility as unverified; complete a staging deployment and exercise CTFd
+installation, upgrades, and SSO before treating this deployment as production
+ready. Keep the frontend and API service names synchronized with the origin
+URLs in `render.yaml` if you change their default Render domains.
 
 ## Generating and managing secrets
 
