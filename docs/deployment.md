@@ -46,21 +46,34 @@ prices before applying the Blueprint.
 4. Apply the Blueprint and wait for PostgreSQL, Key Value, API, CTFd, and web
    services to finish deploying. The API migrations run as its container
    starts.
-5. Finish the CTFd first-run administrator setup. Create a CTFd API token and
+5. In Cloudflare DNS, create CNAME records for `@` →
+   `techgaule-web.onrender.com`, `api` → `techgaule-api.onrender.com`,
+   `ctf` → `techgaule-ctfd.onrender.com`, and `www` →
+   `techgaule-web.onrender.com`. Set each to **DNS only** during Render's
+   certificate verification. Remove conflicting `AAAA` records for these
+   hostnames, but leave email-related MX/TXT records intact. Set Cloudflare's
+   SSL/TLS mode to **Full**. In Render, add or verify `techgauch.tech`,
+   `api.techgauch.tech`, and `ctf.techgauch.tech` on their matching services.
+   Render redirects `www.techgauch.tech` to the apex when the root domain is
+   configured. Wait until Render reports valid certificates.
+6. Finish the CTFd first-run administrator setup. Create a CTFd API token and
    replace the generated `CTFD_ADMIN_TOKEN` value on the API service with that
    token. CTFd statistics and challenge publishing depend on this step.
-6. Register a TechGaule user and verify its email. Grant the first platform
+7. Register a TechGaule user and verify its email. Grant the first platform
    administrator using the operator-only bootstrap command described below,
    then remove the temporary bootstrap token.
-7. Verify email delivery, CTFd SSO, learning progress, challenge uploads,
+8. Verify email delivery, CTFd SSO, learning progress, challenge uploads,
    backups, and database restore before inviting users.
 
 The Blueprint pins CTFd's PostgreSQL database to version 17, matching the
 existing Compose configuration. The repository still marks CTFd/PostgreSQL
 compatibility as unverified; complete a staging deployment and exercise CTFd
 installation, upgrades, and SSO before treating this deployment as production
-ready. Keep the frontend and API service names synchronized with the origin
-URLs in `render.yaml` if you change their default Render domains.
+ready. The custom-domain frontend and API are sibling subdomains of
+`techgauch.tech`, so the browser's `SameSite=Lax` authentication cookies stay
+same-site. If you use different domain names, update `NEXT_PUBLIC_API_URL`,
+`NEXT_PUBLIC_CTFD_URL`, `FRONTEND_ORIGIN`, `ALLOWED_ORIGINS`, `CTFD_PUBLIC_URL`,
+and `TECHGAULE_RETURN_URL` together.
 
 ## Generating and managing secrets
 
