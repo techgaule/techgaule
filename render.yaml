@@ -83,18 +83,10 @@ services:
         value: /var/lib/techgaule/avatars
       - key: CHALLENGE_DRAFT_STORAGE_DIR
         value: /var/lib/techgaule/challenge-drafts
-      - key: SMTP_HOST
+      - key: BREVO_API_KEY
         sync: false
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USERNAME
-        sync: false
-      - key: SMTP_PASSWORD
-        sync: false
-      - key: SMTP_FROM_EMAIL
-        sync: false
-      - key: SMTP_USE_TLS
-        value: "true"
+      - key: MAIL_FROM
+        value: noreply@techgaule.tech
 
   - type: web
     name: techgaule-ctfd

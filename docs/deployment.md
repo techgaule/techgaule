@@ -20,8 +20,7 @@ The API requires:
 - Independently generated `SECRET_KEY`, `CTFD_INTEGRATION_SECRET`,
   `CTFD_ADMIN_TOKEN`, and `CHALLENGE_FLAG_ENCRYPTION_KEY`.
 - A valid Fernet key for `CHALLENGE_FLAG_ENCRYPTION_KEY`.
-- `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and a
-  valid `SMTP_PORT`.
+- `BREVO_API_KEY` and `MAIL_FROM` for Brevo transactional email delivery.
 
 The CTFd service independently requires its own `SECRET_KEY` and PostgreSQL
 `DATABASE_URL` password, distinct from its TechGaule integration secret. Its
@@ -113,14 +112,13 @@ and operational incident procedures.
 ## Account email, sessions, and legal pages
 
 Registration verification and password-reset email use the API's
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`,
-and `SMTP_USE_TLS` environment settings. The sender uses verified STARTTLS or
-SMTP-over-SSL with the system trust store. Keep these values server-side; never
-put mail credentials or tokens in frontend variables or logs. Registration,
-verification resend, and reset requests use per-account and per-client
+`BREVO_API_KEY` and `MAIL_FROM` environment settings. The sender posts to
+Brevo over HTTPS using the `api-key` header. Keep these values server-side;
+never put mail credentials or tokens in frontend variables or logs.
+Registration, verification resend, and reset requests use per-account and per-client
 one-hour limits. Responses stay generic even when requests are suppressed.
-Automated tests use a mocked sender and mock SMTP transports. They prove the
-configured TLS transport selection and safe error handling, not real provider
+Automated tests use a mocked sender and mock the Brevo HTTPS transport. They prove the
+configured request construction and safe error handling, not real provider
 delivery; verify delivery and failure monitoring in an approved staging
 environment.
 

@@ -85,7 +85,7 @@ export default function Navbar() {
             className="wordmark"
             onClick={closeMenu}
           >
-            <BrandLogo placement="header" />
+            <BrandLogo placement="header" isDark={false} />
           </Link>
 
           <nav className="desktop-nav" aria-label="Main navigation">

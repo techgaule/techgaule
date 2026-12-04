@@ -29,12 +29,8 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
       REDIS_URL: redis://redis:6379/0
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-}
-      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@techgaule.tech}
       AVATAR_STORAGE_DIR: ${AVATAR_STORAGE_DIR:-/var/lib/techgaule/avatars}
       AVATAR_MAX_BYTES: ${AVATAR_MAX_BYTES:-2097152}
       CTFD_PUBLIC_URL: ${CTFD_PUBLIC_URL:-http://localhost:8001}
