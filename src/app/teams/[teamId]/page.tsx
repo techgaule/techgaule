@@ -1,5 +1,7 @@
-import { Suspense } from "react";
+          import { Suspense } from "react";
 import TeamWorkspace from "./TeamWorkspace";
+
+export const instant = false;
 
 export default function TeamPage() {
   return (
