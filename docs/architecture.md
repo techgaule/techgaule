@@ -41,6 +41,18 @@ extraction. Generic session, CSRF, and platform permission dependencies remain
 feature-independent. CTFd continues to be accessed over its fixed HTTP boundary;
 its runtime and database are not imported or shared by the FastAPI app.
 
+## Practice Labs module
+
+Practice Labs are content-only learning experiences. They have no executable lab runtime, container provisioner, or shell access; their checkpoints are versioned answer-verification records stored in the TechGaule database.
+
+The canonical frontend routes are `/practice`, `/practice/[slug]`, `/practice/[slug]/work`, `/practice/my-progress`, and `/admin/practice`. Backend adapters remain under `backend/app/api/routes/labs.py`, with domain operations in `backend/app/modules/practice_labs/` and persistence in `labs`, `lab_versions`, `lab_checkpoints`, `lab_prerequisites`, `lab_attempts`, `lab_submissions`, and `lab_completions`.
+
+A lab record owns a stable slug and author. Each version contains its own content snapshot and checkpoint definitions. Draft versions are editable only by the owning author or an authorized platform administrator. Published versions are immutable and become public learner content. Publishing a new version retires the prior published version. Retired versions remain pinned to existing attempts and completion records.
+
+An attempt references exactly one lab version and is private to its user. Mandatory checkpoint submissions must all succeed for a completion record to be created. Optional checkpoints do not affect completion. A historical completion remains valid when that lab's content advances to a new version.
+
+Practice Lab RBAC uses the standard platform-role tables: `labs.author` grants draft ownership and editing, `labs.publish` grants publish and retire operations, and `platform.admin` remains reserved for platform-wide administration, categories, and author grants. Authors do not receive publishing access automatically. Publishers need only `labs.publish` to publish or retire authorized versions, while draft creation remains author-only. `/admin/practice` capability checks improve presentation only; FastAPI remains the security authority.
+
 ## Service boundaries
 
 - **Next.js** serves the public website and account screens.

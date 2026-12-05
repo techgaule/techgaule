@@ -10,7 +10,7 @@ import { apiRequest } from "@/shared/api/client";
 
 const navigation = [
   { label: "Learn", href: "/learn" },
-  { label: "CTF Practice", href: "/ctf" },
+  { label: "CTF Arena", href: "/challenges" },
   { label: "Community", href: "/#community" },
   { label: "About", href: "/#about" },
 ];
@@ -83,7 +83,7 @@ export default function Navbar() {
             className="wordmark"
             onClick={closeMenu}
           >
-            <BrandLogo placement="header" />
+            <BrandLogo className="brand-logo-header" />
           </Link>
 
           <nav className="desktop-nav" aria-label="Main navigation">

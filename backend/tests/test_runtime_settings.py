@@ -40,6 +40,7 @@ def build_production_settings(**overrides) -> Settings:
         "ctfd_integration_secret": secrets.token_hex(32),
         "ctfd_admin_token": secrets.token_hex(32),
         "challenge_flag_encryption_key": Fernet.generate_key().decode("ascii"),
+        "lab_answer_hmac_key": secrets.token_hex(32),
     }
     values.update(overrides)
     return Settings(**values)

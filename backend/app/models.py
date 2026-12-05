@@ -726,3 +726,191 @@ class ChallengeDraftAttachment(TimestampMixin, Base):
     media_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class LabCategory(TimestampMixin, Base):
+    __tablename__ = "lab_categories"
+    __table_args__ = (UniqueConstraint("slug", name="uq_lab_categories_slug"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class Lab(TimestampMixin, Base):
+    __tablename__ = "labs"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_labs_slug"),
+        Index("ix_labs_author_updated", "author_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+
+
+class LabVersion(TimestampMixin, Base):
+    __tablename__ = "lab_versions"
+    __table_args__ = (
+        UniqueConstraint("lab_id", "version_number", name="uq_lab_versions_lab_number"),
+        CheckConstraint("version_number > 0", name="ck_lab_versions_number"),
+        CheckConstraint(
+            "difficulty IN ('beginner', 'easy', 'medium', 'hard')",
+            name="ck_lab_versions_difficulty",
+        ),
+        CheckConstraint("estimated_minutes BETWEEN 1 AND 10080", name="ck_lab_versions_duration"),
+        CheckConstraint(
+            "status IN ('draft', 'published', 'retired')",
+            name="ck_lab_versions_status",
+        ),
+        Index("ix_lab_versions_status", "status"),
+        Index(
+            "uq_lab_versions_single_draft",
+            "lab_id",
+            unique=True,
+            sqlite_where=text("status = 'draft'"),
+            postgresql_where=text("status = 'draft'"),
+        ),
+        Index(
+            "uq_lab_versions_single_published",
+            "lab_id",
+            unique=True,
+            sqlite_where=text("status = 'published'"),
+            postgresql_where=text("status = 'published'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    lab_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("labs.id", ondelete="CASCADE"), nullable=False
+    )
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    description_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    learning_objectives: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    required_knowledge: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    instructions_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    difficulty: Mapped[str] = mapped_column(String(16), nullable=False)
+    estimated_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    created_by_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    published_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LabCheckpoint(TimestampMixin, Base):
+    __tablename__ = "lab_checkpoints"
+    __table_args__ = (
+        UniqueConstraint("version_id", "position", name="uq_lab_checkpoints_version_position"),
+        CheckConstraint("position > 0", name="ck_lab_checkpoints_position"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    answer_salt: Mapped[str] = mapped_column(String(64), nullable=False)
+    answer_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class LabPrerequisite(TimestampMixin, Base):
+    __tablename__ = "lab_prerequisites"
+    __table_args__ = (
+        UniqueConstraint("version_id", "prerequisite_lab_id", name="uq_lab_prerequisites_pair"),
+        Index("ix_lab_prerequisites_lab", "prerequisite_lab_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    prerequisite_lab_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("labs.id", ondelete="RESTRICT"), nullable=False
+    )
+
+
+class LabAttempt(TimestampMixin, Base):
+    __tablename__ = "lab_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('in_progress', 'completed', 'abandoned')",
+            name="ck_lab_attempts_status",
+        ),
+        Index("ix_lab_attempts_user_started", "user_id", "started_at"),
+        Index(
+            "uq_lab_attempts_one_open_per_version",
+            "user_id",
+            "version_id",
+            unique=True,
+            sqlite_where=text("status = 'in_progress'"),
+            postgresql_where=text("status = 'in_progress'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="in_progress")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LabSubmission(Base):
+    __tablename__ = "lab_submissions"
+    __table_args__ = (Index("ix_lab_submissions_attempt_created", "attempt_id", "submitted_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_attempts.id", ondelete="CASCADE"), nullable=False
+    )
+    checkpoint_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_checkpoints.id", ondelete="RESTRICT"), nullable=False
+    )
+    answer_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_correct: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class LabCompletion(Base):
+    __tablename__ = "lab_completions"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", name="uq_lab_completions_attempt"),
+        Index("ix_lab_completions_user_completed", "user_id", "completed_at"),
+        Index("ix_lab_completions_user_version", "user_id", "version_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("lab_attempts.id", ondelete="RESTRICT"), nullable=False
+    )
+    completed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )

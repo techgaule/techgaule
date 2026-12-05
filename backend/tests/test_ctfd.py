@@ -394,6 +394,16 @@ def test_ctfd_challenge_catalogue_uses_linked_identity_and_real_metadata(api):
     assert filtered.status_code == 200
     assert [item["id"] for item in filtered.json()["items"]] == [11]
 
+    solved = client.get("/api/v1/ctfd/challenges?status=solved")
+    unsolved = client.get("/api/v1/ctfd/challenges?status=unsolved")
+    assert solved.status_code == unsolved.status_code == 200
+    assert [item["id"] for item in solved.json()["items"]] == [12]
+    assert [item["id"] for item in unsolved.json()["items"]] == [11]
+    assert solved.json()["total"] == unsolved.json()["total"] == 1
+
+    invalid_status = client.get("/api/v1/ctfd/challenges?status=pending")
+    assert invalid_status.status_code == 422
+
 
 def test_ctfd_challenge_requires_an_active_link_before_contacting_ctfd(api):
     client, sender, _ = api

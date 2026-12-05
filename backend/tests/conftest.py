@@ -21,6 +21,10 @@ os.environ.setdefault(
     "CHALLENGE_DRAFT_STORAGE_DIR",
     "/tmp/techgaule-test-challenge-drafts",
 )
+os.environ.setdefault(
+    "LAB_ANSWER_HMAC_KEY",
+    "local-test-lab-answer-hmac-key-not-for-production-0000000000",
+)
 os.environ.setdefault("CTFD_PUBLIC_URL", "http://localhost:8001")
 os.environ.setdefault("CTFD_INTEGRATION_SECRET", "test-ctfd-integration-secret-with-at-least-32-characters")
 
@@ -86,6 +90,8 @@ def api(tmp_path, monkeypatch):
                 "user",
                 "challenge_author",
                 "challenge_reviewer",
+                "lab_author",
+                "lab_publisher",
             ],
             "organization": ["owner", "admin", "event_manager", "challenge_author", "participant", "member"],
             "team": ["captain", "member", "guest"],
@@ -98,7 +104,14 @@ def api(tmp_path, monkeypatch):
                 roles[(scope, name)] = role
         permissions = {
             key: Permission(key=key, description="")
-            for key in ("platform.admin", "challenges.author", "challenges.review", "challenges.publish")
+            for key in (
+                "platform.admin",
+                "challenges.author",
+                "challenges.review",
+                "challenges.publish",
+                "labs.author",
+                "labs.publish",
+            )
         }
         db.add_all(permissions.values())
         db.flush()
@@ -107,8 +120,12 @@ def api(tmp_path, monkeypatch):
             ("super_admin", "challenges.author"),
             ("super_admin", "challenges.review"),
             ("super_admin", "challenges.publish"),
+            ("super_admin", "labs.author"),
+            ("super_admin", "labs.publish"),
             ("challenge_author", "challenges.author"),
             ("challenge_reviewer", "challenges.review"),
+            ("lab_author", "labs.author"),
+            ("lab_publisher", "labs.publish"),
             ("moderator", "challenges.review"),
         ]
         db.add_all(

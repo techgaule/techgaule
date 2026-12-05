@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import hmac
 import math
 from pathlib import PurePosixPath
+from typing import Literal
 from urllib.parse import urlsplit
 import uuid
 
@@ -144,6 +145,10 @@ def list_ctfd_challenges(
     q: str = Query(default="", max_length=120),
     category: str = Query(default="", max_length=120),
     difficulty: str = Query(default="", max_length=40),
+    challenge_status: Literal["all", "solved", "unsolved"] = Query(
+        default="all",
+        alias="status",
+    ),
     page: int = Query(default=1, ge=1),
     per_page: int = Query(default=12, ge=1, le=50),
     user: User = Depends(get_current_user),
@@ -180,6 +185,10 @@ def list_ctfd_challenges(
                 if item.difficulty is not None
                 and item.difficulty.casefold() == difficulty.casefold()
             ]
+    if challenge_status == "solved":
+        items = [item for item in items if item.solved_by_me]
+    elif challenge_status == "unsolved":
+        items = [item for item in items if not item.solved_by_me]
     total = len(items)
     pages = math.ceil(total / per_page) if total else 0
     start = (page - 1) * per_page

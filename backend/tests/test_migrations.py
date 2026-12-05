@@ -50,6 +50,14 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
             "challenge_reviews",
             "challenge_draft_attachments",
             "challenge_publish_attempts",
+            "lab_categories",
+            "labs",
+            "lab_versions",
+            "lab_checkpoints",
+            "lab_prerequisites",
+            "lab_attempts",
+            "lab_submissions",
+            "lab_completions",
         }.issubset(tables)
         user_columns = {column["name"] for column in inspect(connection).get_columns("users")}
         assert "google_subject" in user_columns
@@ -58,13 +66,32 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
             for index in inspect(connection).get_indexes("users")
         )
         role_count = connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one()
-        assert role_count == 15
+        assert role_count == 16
         assert connection.execute(
             text("SELECT COUNT(*) FROM permissions WHERE key LIKE 'challenges.%'")
         ).scalar_one() == 3
         assert connection.execute(
             text("SELECT COUNT(*) FROM roles WHERE scope = 'organization' AND name = 'member'")
         ).scalar_one() == 1
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM lab_categories WHERE is_active = 1")
+        ).scalar_one() == 6
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM permissions WHERE key = 'labs.publish'")
+        ).scalar_one() == 1
+        assert connection.execute(text(
+            "SELECT COUNT(*) FROM role_permissions rp "
+            "JOIN roles r ON r.id = rp.role_id "
+            "JOIN permissions p ON p.id = rp.permission_id "
+            "WHERE r.scope = 'platform' AND r.name = 'super_admin' "
+            "AND p.key = 'labs.publish'"
+        )).scalar_one() == 1
+
+        command.downgrade(config, "d4a9b8c2e617")
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM permissions WHERE key = 'labs.publish'")
+        ).scalar_one() == 0
+        command.upgrade(config, "head")
 
         command.downgrade(config, "2f8c6a1d4e73")
         downgraded_tables = set(inspect(connection).get_table_names())
@@ -73,7 +100,16 @@ def test_initial_migration_creates_auth_rbac_and_organization_schema():
         assert "ctfd_user_mappings" not in downgraded_tables
         assert "ctfd_sso_grants" not in downgraded_tables
         command.upgrade(config, "head")
-        assert connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one() == 15
+        assert connection.execute(text("SELECT COUNT(*) FROM roles")).scalar_one() == 16
+
+        command.downgrade(config, "e84d0c7a19b2")
+        rolled_back_tables = set(inspect(connection).get_table_names())
+        assert "lab_categories" not in rolled_back_tables
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM roles WHERE scope = 'platform' AND name = 'lab_author'")
+        ).scalar_one() == 0
+        command.upgrade(config, "head")
+        assert "lab_categories" in inspect(connection).get_table_names()
 
     engine.dispose()
 

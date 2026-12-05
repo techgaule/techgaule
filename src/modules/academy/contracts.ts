@@ -15,6 +15,7 @@ export type LearningEnrollment = {
   completed_modules: number;
   total_modules: number;
   completed: boolean;
+  next_module_slug: string | null;
   last_accessed_at: string | null;
   created_at: string;
 };

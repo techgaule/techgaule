@@ -1456,6 +1456,22 @@ Start the app using the same Compose quickstart above. Organization pages are av
 
 Milestone 4 UI and SQLite migration/API tests are present. PostgreSQL-specific migration and full multi-service deployment checks remain part of the production readiness work; see [docs/roadmap.md](docs/roadmap.md).
 
+## Practice Labs — content-only learning modules
+
+Practice Labs are implemented as a content-only FastAPI/Next.js module. They do not execute containers or provide remote lab environments. The frontend routes are `/practice`, `/practice/[slug]`, `/practice/[slug]/work`, `/practice/my-progress`, and `/admin/practice`.
+
+A `Lab` owns a stable slug and author; each `LabVersion` is an immutable published snapshot containing Markdown content, difficulty, estimates, category, prerequisites, and ordered checkpoints. Version status is `draft`, `published`, or `retired`. Only one published and one draft version may exist for a lab at a time. Publishing retires the previous published version, while existing attempts and completions retain their original version references.
+
+Learners start private attempts pinned to the currently published version. Completion is created only after every mandatory checkpoint passes; optional checkpoints do not block completion. Incorrect and optional submissions do not alter historical completion records. Learner attempt and submission data is private to the owning user.
+
+Platform permissions are separate:
+
+- `labs.author` allows an assigned author to create and edit owned drafts.
+- `labs.publish` allows a publisher to publish or retire authorized lab versions.
+- `platform.admin` remains for platform-wide administration and category/author administration.
+
+Publishers are not automatically authors, authors are not automatically publishers, and all authorization decisions are enforced by FastAPI. The `/admin/practice` capability response only controls frontend display.
+
 ## Milestone 5 — Shared CTFd identity bridge
 
 CTFd 3.8.9 is the authoritative challenge engine and runs in team mode. TechGaule provisions CTFd identities through a 60-second, single-use token submitted in a POST body; the backend stores only a digest, and email collisions are rejected rather than auto-linked. The entry page at `/ctf` supports individual practice or an active TechGaule team. A TechGaule team captain must complete the first CTFd login; captain changes synchronize on the next authenticated request. Team selection is stable after the first CTFd login to protect team-scoped solves and scores; a removed or archived membership immediately loses access and requires administrator reconciliation before changing teams.

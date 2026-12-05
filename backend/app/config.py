@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     ctfd_handoff_ttl_seconds: int = 60
     challenge_flag_encryption_key: str = ""
     challenge_draft_storage_dir: str = "/var/lib/techgaule/challenge-drafts"
+    lab_answer_hmac_key: str = ""
     admin_bootstrap_token: SecretStr | None = None
 
     @field_validator("database_url", mode="before")

@@ -134,19 +134,18 @@ def list_user_enrollments(db: Session, user_id: uuid.UUID) -> dict:
     items = []
     for enrollment in enrollments:
         path = db.get(LearningPath, enrollment.learning_path_id)
-        modules = db.scalars(
-            select(LearningModule.id).where(
+        module_progress = db.execute(
+            select(LearningModule.slug, LearningProgress.completed)
+            .join(LearningProgress, LearningProgress.module_id == LearningModule.id)
+            .where(
                 LearningModule.learning_path_id == path.id,
                 LearningModule.published.is_(True),
-            )
-        ).all()
-        completed = db.scalar(
-            select(func.count(LearningProgress.id)).where(
                 LearningProgress.enrollment_id == enrollment.id,
-                LearningProgress.completed.is_(True),
             )
-        ) or 0
-        total = len(modules)
+            .order_by(LearningModule.position)
+        ).all()
+        completed = sum(1 for _, is_completed in module_progress if is_completed)
+        total = len(module_progress)
         percent = round((completed / total) * 100) if total else 0
         items.append(
             {
@@ -156,6 +155,10 @@ def list_user_enrollments(db: Session, user_id: uuid.UUID) -> dict:
                 "completed_modules": completed,
                 "total_modules": total,
                 "completed": completed == total and total > 0,
+                "next_module_slug": next(
+                    (slug for slug, is_completed in module_progress if not is_completed),
+                    None,
+                ),
                 "last_accessed_at": enrollment.last_accessed_at,
                 "created_at": enrollment.created_at,
             }

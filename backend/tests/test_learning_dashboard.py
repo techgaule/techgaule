@@ -11,6 +11,7 @@ from app.models import (
     Notification,
     Role,
     User,
+    UserActivity,
     UserRole,
 )
 from app.models import UserProfile
@@ -72,9 +73,10 @@ def test_dashboard_learning_enrollment_and_progress_are_user_scoped(api):
         enrollment = db.scalar(select(LearningEnrollment))
         assert enrollment is not None
         progress_rows = db.scalars(
-            select(LearningProgress).where(
-                LearningProgress.enrollment_id == enrollment.id
-            )
+            select(LearningProgress)
+            .join(LearningModule, LearningModule.id == LearningProgress.module_id)
+            .where(LearningProgress.enrollment_id == enrollment.id)
+            .order_by(LearningModule.position)
         ).all()
         assert len(progress_rows) == 2
         progress_id = str(progress_rows[0].id)
@@ -90,6 +92,17 @@ def test_dashboard_learning_enrollment_and_progress_are_user_scoped(api):
     item = enrollments.json()["items"][0]
     assert item["progress_percent"] == 50
     assert item["completed_modules"] == 1
+    assert item["next_module_slug"] == "module-2"
+
+    completed = client.patch(
+        f"/api/v1/users/me/learning-progress/{progress_rows[1].id}",
+        headers=csrf(client),
+        json={"completed": True},
+    )
+    assert completed.status_code == 200
+    finished = client.get("/api/v1/users/me/learning-enrollments").json()["items"][0]
+    assert finished["completed"] is True
+    assert finished["next_module_slug"] is None
 
 
 def test_dashboard_capabilities_follow_platform_permissions(api):
@@ -250,6 +263,44 @@ def test_notification_access_is_isolated_and_can_be_read(api):
         headers=csrf(client),
     )
     assert denied.status_code == 404
+
+
+def test_profile_activity_history_is_user_scoped(api):
+    client, sender, Session = api
+    register_and_verify(client, sender)
+    with Session() as db:
+        current_user = db.scalar(select(User).where(User.username == "learner"))
+        other_user = User(
+            username="otherlearner",
+            email="other@example.com",
+            password_hash="unused-test-hash",
+        )
+        db.add(other_user)
+        db.flush()
+        db.add_all(
+            [
+                UserActivity(
+                    user_id=current_user.id,
+                    event_type="learning.enrolled",
+                    description="Own learning event",
+                ),
+                UserActivity(
+                    user_id=other_user.id,
+                    event_type="learning.enrolled",
+                    description="Another learner's private event",
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get("/api/v1/users/me/activity?page=1&page_size=20")
+
+    assert response.status_code == 200
+    body = response.json()
+    descriptions = {item["description"] for item in body["items"]}
+    assert body["total"] == len(body["items"])
+    assert "Own learning event" in descriptions
+    assert "Another learner's private event" not in descriptions
 
 
 def test_avatar_upload_is_owned_and_retrieval_is_user_scoped(api):

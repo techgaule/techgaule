@@ -8,17 +8,20 @@ export const metadata: Metadata = {
   description:
     "Build practical cybersecurity skills with guided learning, hands-on labs, and CTF challenges from Nepal's cybersecurity learning community.",
   icons: {
-    icon: "/favicon.ico",
-    apple: "/apple-touch-icon.png?v=2",
+    icon: [
+      { url: "/assets/brand/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/assets/brand/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: "/assets/brand/apple-touch-icon.png",
   },
   openGraph: {
     type: "website",
     title: "TechGaule — Gaule ko Soch, Hacker ko Approach",
-    images: [{ url: "/og-banner.jpg", width: 1200, height: 630 }],
+    images: [{ url: "/assets/og-banner.jpg", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    images: [{ url: "/og-banner.jpg" }],
+    images: [{ url: "/assets/og-banner.jpg" }],
   },
 };
 
@@ -26,7 +29,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
-        <link rel="icon" href="/favicon.ico" sizes="32x32" />
         <link rel="manifest" href="/site.webmanifest?v=2" />
       </head>
       <body>{children}</body>

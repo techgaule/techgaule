@@ -19,7 +19,7 @@ export default function AuthShell({
     <main className="auth-page">
       <header className="auth-header container">
         <Link href="/" className="wordmark" aria-label="TechGaule homepage">
-          <BrandLogo placement="header" />
+          <BrandLogo variant="stacked" className="brand-logo-auth" />
         </Link>
         <Link className="auth-home-link" href="/">
           Back to home

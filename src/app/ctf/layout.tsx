@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import AuthGate from "@/components/auth/AuthGate";
+import ProtectedPlatformLayout from "@/components/layout/ProtectedPlatformLayout";
 
 export default function ProtectedLayout({ children }: { children: ReactNode }) {
-  return <AuthGate>{children}</AuthGate>;
+  return <ProtectedPlatformLayout>{children}</ProtectedPlatformLayout>;
 }

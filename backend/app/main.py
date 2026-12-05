@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.engine import make_url
 
-from app.api.routes import academy, auth, challenge_management, ctfd, organizations, users
+from app.api.routes import academy, auth, challenge_management, ctfd, labs, organizations, users
 from app.config import Settings, get_settings
 from app.db import engine
 
@@ -118,6 +118,7 @@ def _validate_production_secrets(settings: Settings) -> None:
         ("CTFD_INTEGRATION_SECRET", settings.ctfd_integration_secret),
         ("CTFD_ADMIN_TOKEN", settings.ctfd_admin_token),
         ("CHALLENGE_FLAG_ENCRYPTION_KEY", settings.challenge_flag_encryption_key),
+        ("LAB_ANSWER_HMAC_KEY", settings.lab_answer_hmac_key),
     ]
     for name, value in secret_values:
         _validate_secret(name, value)
@@ -221,6 +222,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.include_router(auth.router, prefix="/api/v1")
     application.include_router(academy.router, prefix="/api/v1")
+    application.include_router(labs.router, prefix="/api/v1")
     application.include_router(challenge_management.router, prefix="/api/v1")
     application.include_router(ctfd.router, prefix="/api/v1")
     application.include_router(organizations.router, prefix="/api/v1")

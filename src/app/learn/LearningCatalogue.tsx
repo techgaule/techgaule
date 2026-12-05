@@ -43,7 +43,11 @@ export default function LearningCatalogue() {
       if (!enrollment) {
         await apiRequest(`/users/me/learning-paths/${path.id}/enroll`, { method: "POST" });
       }
-      router.push(`/learn/${path.id}`);
+      router.push(
+        enrollment?.next_module_slug
+          ? `/learn/${path.id}/${enrollment.next_module_slug}`
+          : `/learn/${path.id}`,
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "This learning path could not be started.");
     } finally {
@@ -71,7 +75,11 @@ export default function LearningCatalogue() {
                 <p>{path.description}</p>
                 {enrollment ? <p className="account-muted">{enrollment.completed_modules} of {enrollment.total_modules} modules · {enrollment.progress_percent}% complete</p> : null}
                 <button className="button button-primary" type="button" disabled={busyPath !== ""} onClick={() => void start(path)}>
-                  {busyPath === path.id ? "Opening…" : enrollment ? "Resume path" : "Start learning"}
+                  {busyPath === path.id
+                    ? "Opening…"
+                    : enrollment
+                      ? enrollment.completed ? "Review path" : "Resume learning"
+                      : "Start learning"}
                 </button>
               </article>
             );

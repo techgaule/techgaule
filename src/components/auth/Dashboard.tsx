@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, apiRequest } from "@/shared/api/client";
@@ -18,6 +19,7 @@ import type {
   PersonalStatistics,
   StatisticsResponse,
 } from "@/modules/ctf/contracts";
+import ProfileOverview from "@/components/profile/ProfileOverview";
 
 type Alert = { kind: "error" | "success"; text: string };
 
@@ -179,31 +181,24 @@ function StatisticsDashboard() {
   );
 }
 
-function DashboardHeader({ user, onLogout }: { user: ApiUser; onLogout: () => void }) {
+function DashboardHeader({ user }: { user: ApiUser }) {
   return (
     <header className="account-header">
       <div>
-        <div className="dashboard-breadcrumb">
-          <Link href="/" className="account-back-link">← TechGaule home</Link>
-          <span aria-hidden="true">/</span>
-          <p className="eyebrow">Learner dashboard</p>
-        </div>
         <h1>Welcome, {user.full_name}</h1>
         <p className="account-muted">
           Your learning journey, account details, and community spaces.
         </p>
       </div>
-      <div className="account-header-actions">
-        <Link className="button button-secondary" href="/profile">Profile settings</Link>
-        <button className="button button-secondary" type="button" onClick={onLogout}>
-          Sign out
-        </button>
-      </div>
     </header>
   );
 }
 
-export default function Dashboard() {
+export default function Dashboard({
+  initialSection = "overview",
+}: {
+  initialSection?: string;
+}) {
   const router = useRouter();
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [ctfScore, setCtfScore] = useState<{ score: number; rank: number | null } | null>(null);
@@ -214,9 +209,11 @@ export default function Dashboard() {
   const [achievements, setAchievements] = useState<LearningAchievement[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [activeSection, setActiveSection] = useState("overview");
+  const [activeSection, setActiveSection] = useState(initialSection);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardLoadAttempt, setDashboardLoadAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -246,6 +243,7 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     Promise.all([
       apiRequest<DashboardPayload>("/users/me/dashboard"),
       apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments"),
@@ -255,6 +253,7 @@ export default function Dashboard() {
       apiRequest<ItemsResponse<Notification>>("/users/me/notifications?page_size=5"),
     ])
       .then(([dashboard, learning, paths, badges, activity, notification]) => {
+        if (!active) return;
         setData(dashboard);
         setEnrollments(learning.items);
         setAvailablePaths(paths.items);
@@ -262,26 +261,21 @@ export default function Dashboard() {
         setActivities(activity.items);
         setNotifications(notification.items);
       })
-      .catch(() => router.replace("/login?next=/dashboard"));
-  }, [router]);
-
-  async function logout() {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch("/api/logout", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
+      .catch((reason: unknown) => {
+        if (!active) return;
+        if (reason instanceof ApiError && reason.status === 401) {
+          router.replace("/login?next=/dashboard");
+          return;
+        }
+        setError(reason instanceof Error ? reason.message : "Your dashboard could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setDashboardLoading(false);
       });
-      if (!response.ok) throw new Error("Sign out failed. Please try again.");
-      router.replace("/login");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Sign out failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
+    return () => {
+      active = false;
+    };
+  }, [dashboardLoadAttempt, router]);
 
   async function enroll(pathId: string) {
     setBusy(true);
@@ -316,45 +310,57 @@ export default function Dashboard() {
       <main className="account-page">
         <div className="account-container">
           {error ? <p className="auth-alert auth-alert-error" role="alert">{error}</p> : null}
-          <p className="auth-loading" role="status">Loading your account…</p>
+          {dashboardLoading ? <p className="auth-loading" role="status">Loading your account…</p> : null}
+          {!dashboardLoading && error ? (
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => {
+                setError("");
+                setDashboardLoading(true);
+                setDashboardLoadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry loading dashboard
+            </button>
+          ) : null}
         </div>
       </main>
     );
   }
 
   return (
-    <main className="account-page">
-      <div className="dashboard-shell">
-        <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
-          <Link href="/" className="dashboard-brand"><span className="dashboard-brand-mark">TG</span><span>TechGaule</span></Link>
-          <nav aria-label="Learner navigation">
-            {[
-              ["overview", "Overview"],
-              ["learning", "Learning Paths"],
-              ["achievements", "Achievements"],
-              ["ctf-statistics", "CTF Statistics"],
-              ["activity", "Activity History"],
-              ["notifications", "Notifications"],
-            ].map(([id, label]) => (
-              <button type="button" key={id} className={activeSection === id ? "dashboard-nav-active" : ""} onClick={() => setActiveSection(id)}>
-                {label}
-              </button>
-            ))}
-            <Link href="/profile">My Profile</Link>
-            <Link href="/profile">Account &amp; Security</Link>
+    <main className="account-page dashboard-page">
+      <div className="dashboard-main">
+        <nav className="dashboard-section-nav" aria-label="Dashboard sections">
+          {[
+            ["overview", "Overview"],
+            ["learning", "Learning paths"],
+            ["achievements", "Achievements"],
+            ["ctf-statistics", "CTF statistics"],
+            ["activity", "Activity history"],
+            ["notifications", "Notifications"],
+          ].map(([id, label]) => (
+            <button
+              type="button"
+              key={id}
+              className={activeSection === id ? "dashboard-nav-active" : ""}
+              aria-pressed={activeSection === id}
+              onClick={() => setActiveSection(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {data.capabilities.can_access_challenge_studio || data.capabilities.can_access_academy_content ? (
+          <nav className="dashboard-admin-nav" aria-label="Creator and administrator tools">
+            {data.capabilities.can_access_challenge_studio ? <Link href="/challenge-management">Challenge Studio</Link> : null}
+            {data.capabilities.can_access_academy_content ? <Link href="/academy/admin">Academy Content</Link> : null}
           </nav>
-          {data.capabilities.can_access_challenge_studio || data.capabilities.can_access_academy_content ? (
-            <nav className="dashboard-admin-nav" aria-label="Creator and administrator tools">
-              {data.capabilities.can_access_challenge_studio ? <Link href="/challenge-management">Challenge Studio</Link> : null}
-              {data.capabilities.can_access_academy_content ? <Link href="/academy/admin">Academy Content</Link> : null}
-            </nav>
-          ) : null}
-          <button className="dashboard-sidebar-logout" type="button" onClick={() => void logout()} disabled={busy}>Logout</button>
-        </aside>
-        <div className="dashboard-main">
-          <DashboardHeader user={data.user} onLogout={() => void logout()} />
-          {busy ? <p className="auth-loading" role="status">Working…</p> : null}
-          {error ? <p className="auth-alert auth-alert-error" role="alert">{error}</p> : null}
+        ) : null}
+        <DashboardHeader user={data.user} />
+        {busy ? <p className="auth-loading" role="status">Working…</p> : null}
+        {error ? <p className="auth-alert auth-alert-error" role="alert">{error}</p> : null}
           {activeSection === "overview" ? (
             <>
               <section className="account-stats" aria-label="Learning statistics">
@@ -388,7 +394,7 @@ export default function Dashboard() {
               <section className="account-panel account-notice">
                 <span className="eyebrow">Continue learning</span>
                 {enrollments.length ? enrollments.slice(0, 3).map((item) => (
-                  <article className="dashboard-learning-row" key={item.id}><div><strong>{item.path.title}</strong><p>{item.completed_modules} of {item.total_modules} modules completed</p></div><span>{item.progress_percent}%</span><Link className="path-link" href={`/learn/${item.path.id}`}>Resume</Link></article>
+                  <article className="dashboard-learning-row" key={item.id}><div><strong>{item.path.title}</strong><p>{item.completed_modules} of {item.total_modules} modules completed</p></div><span>{item.progress_percent}%</span><Link className="path-link" href={item.next_module_slug ? `/learn/${item.path.id}/${item.next_module_slug}` : `/learn/${item.path.id}`}>{item.completed ? "Review" : "Resume"}</Link></article>
                 )) : (
                   <><p>No learning paths enrolled yet.</p><button className="button button-primary" type="button" onClick={() => setActiveSection("learning")}>Browse paths</button></>
                 )}
@@ -400,11 +406,22 @@ export default function Dashboard() {
               <div className="account-panel-heading"><div><h2>Learning paths</h2><p>Browse database-backed learning paths.</p></div><Link className="path-link" href="/learn">Open academy</Link></div>
               <div className="dashboard-path-grid">
                 {availablePaths.map((path) => {
-                  const enrolled = enrollments.some((item) => item.path.id === path.id);
+                  const enrollment = enrollments.find((item) => item.path.id === path.id);
                   return (
                     <article className="dashboard-path-card" key={path.id}>
                       <span className="eyebrow">{path.category}</span><h3>{path.title}</h3><p>{path.description}</p><span className="dashboard-difficulty">{path.difficulty}</span>
-                      {enrolled ? <Link className="button button-secondary" href={`/learn/${path.id}`}>Resume path</Link> : <button className="button button-secondary" type="button" disabled={busy} onClick={() => void enroll(path.id)}>Enroll</button>}
+                      {enrollment ? (
+                        <Link
+                          className="button button-secondary"
+                          href={enrollment.next_module_slug
+                            ? `/learn/${path.id}/${enrollment.next_module_slug}`
+                            : `/learn/${path.id}`}
+                        >
+                          {enrollment.completed ? "Review path" : "Resume learning"}
+                        </Link>
+                      ) : (
+                        <button className="button button-secondary" type="button" disabled={busy} onClick={() => void enroll(path.id)}>Enroll</button>
+                      )}
                     </article>
                   );
                 })}
@@ -435,7 +452,6 @@ export default function Dashboard() {
               )) : <p className="account-muted">No notifications.</p>}
             </section>
           ) : null}
-        </div>
       </div>
     </main>
   );
@@ -620,6 +636,7 @@ export function ProfileSettings() {
           </div>
         </header>
         {alert ? <p className={`auth-alert auth-alert-${alert.kind}`} role={alert.kind === "error" ? "alert" : "status"}>{alert.text}</p> : null}
+        <ProfileOverview />
         <section className="account-panel">
           <div className="account-panel-heading">
             <div><h2>Profile information</h2><p>Username and email are read-only for now.</p></div>
@@ -638,7 +655,7 @@ export function ProfileSettings() {
             <button className="button button-primary" type="submit" disabled={busy}>Save profile</button>
           </form>
         </section>
-        <section className="account-panel">
+        <section className="account-panel" id="account-security">
           <div className="account-panel-heading">
             <div><h2>Change password</h2><p>Changing your password signs out your other active sessions.</p></div>
           </div>

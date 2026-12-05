@@ -50,7 +50,7 @@ export default function Footer() {
         <div className="footer-main">
           <div className="footer-brand">
             <Link href="#home" aria-label="TechGaule home" className="wordmark">
-              <BrandLogo placement="footer" />
+              <BrandLogo className="brand-logo-footer" />
             </Link>
             <p>
               Practical cybersecurity learning, hands-on labs, and CTF practice
