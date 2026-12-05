@@ -13,8 +13,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    url: "https://techgaule.tech",
-    title: "TechGaule — Nepal Cybersecurity Community",
+    title: "TechGaule — Gaule ko Soch, Hacker ko Approach",
     images: [{ url: "/og-banner.jpg", width: 1200, height: 630 }],
   },
   twitter: {
