@@ -9,11 +9,8 @@ import BrandLogo from "@/components/layout/BrandLogo";
 import { apiRequest } from "@/shared/api/client";
 
 const navigation = [
-  { label: "Home", href: "/#home" },
   { label: "Learn", href: "/learn" },
-  { label: "Labs", href: "/challenges" },
   { label: "CTF Practice", href: "/ctf" },
-  { label: "Challenges", href: "/challenges" },
   { label: "Community", href: "/#community" },
   { label: "About", href: "/#about" },
 ];
@@ -63,14 +60,15 @@ export default function Navbar() {
     return signedIn ? (
       <>
         <Link className="nav-sign-in" href="/dashboard" onClick={closeMenu}>Dashboard</Link>
+        <Link className="nav-sign-in" href="/profile" onClick={closeMenu}>Profile</Link>
         <button className="nav-sign-in nav-sign-out" type="button" onClick={() => void signOut()} disabled={signingOut}>
           {signingOut ? "Signing out…" : "Sign out"}
         </button>
       </>
     ) : (
       <>
-        <Link className="nav-sign-in" href="/login" onClick={closeMenu}>Sign In</Link>
-        <ButtonLink href="/register" className="nav-get-started" onClick={closeMenu}>Get Started</ButtonLink>
+        <Link className="nav-sign-in" href="/login" onClick={closeMenu}>Log In</Link>
+        <ButtonLink href="/register" className="nav-get-started" onClick={closeMenu}>Sign Up</ButtonLink>
       </>
     );
   }
@@ -85,16 +83,15 @@ export default function Navbar() {
             className="wordmark"
             onClick={closeMenu}
           >
-            <BrandLogo placement="header" isDark={false} />
+            <BrandLogo placement="header" />
           </Link>
 
           <nav className="desktop-nav" aria-label="Main navigation">
-            {navigation.map((item, index) => (
+            {navigation.map((item) => (
               <Link
                 key={item.href}
                 className="nav-link"
                 href={item.href}
-                aria-current={index === 0 ? "page" : undefined}
               >
                 {item.label}
               </Link>
@@ -125,11 +122,10 @@ export default function Navbar() {
           aria-label="Mobile navigation"
           hidden={!menuOpen}
         >
-          {navigation.map((item, index) => (
+          {navigation.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              aria-current={index === 0 ? "page" : undefined}
               onClick={closeMenu}
             >
               {item.label}

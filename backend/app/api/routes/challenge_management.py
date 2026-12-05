@@ -23,18 +23,14 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.dependencies import get_current_user, require_csrf
+from app.dependencies import get_current_user, has_platform_permission, require_csrf
 from app.models import (
     AuditLog,
     ChallengeDraft,
     ChallengeDraftAttachment,
     ChallengePublishAttempt,
     ChallengeReview,
-    Permission,
-    Role,
-    RolePermission,
     User,
-    UserRole,
     utcnow,
 )
 from app.schemas import (
@@ -51,6 +47,7 @@ from app.schemas import (
     ChallengeReviewCreate,
     ChallengeReviewResponse,
     CtfdChallengeVerification,
+    is_valid_challenge_flag,
 )
 from app.services.challenge_content import (
     MAX_CHALLENGE_ATTACHMENT_BYTES,
@@ -78,20 +75,7 @@ def _is_publish_attempt_stale(attempt: ChallengePublishAttempt) -> bool:
 
 
 def _has_permission(db: Session, user_id: uuid.UUID, permission_key: str) -> bool:
-    return (
-        db.scalar(
-            select(Permission.id)
-            .join(RolePermission, RolePermission.permission_id == Permission.id)
-            .join(Role, Role.id == RolePermission.role_id)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(
-                UserRole.user_id == user_id,
-                Role.scope == "platform",
-                Permission.key == permission_key,
-            )
-        )
-        is not None
-    )
+    return has_platform_permission(db, user_id, permission_key)
 
 
 def _require_permission(db: Session, user: User, permission_key: str) -> None:
@@ -137,6 +121,7 @@ def _draft_response(db: Session, draft: ChallengeDraft, viewer: User) -> Challen
         difficulty=draft.difficulty,
         description_markdown=draft.description_markdown,
         description_html=render_safe_markdown(draft.description_markdown),
+        walkthrough_markdown=draft.walkthrough_markdown,
         learning_objectives=draft.learning_objectives,
         prerequisites=draft.prerequisites,
         challenge_type=draft.challenge_type,
@@ -300,6 +285,7 @@ def admin_summary(
         drafts=counts.get("draft", 0) + counts.get("changes_requested", 0),
         pending_reviews=counts.get("in_review", 0),
         approved=counts.get("approved", 0),
+        rejected=counts.get("rejected", 0),
         publishing=counts.get("publishing", 0),
         published=counts.get("published", 0),
         publishing_failures=counts.get("publishing_failed", 0),
@@ -316,6 +302,7 @@ def admin_challenge_list(
         "in_review",
         "changes_requested",
         "approved",
+        "rejected",
         "publishing",
         "publishing_failed",
         "reconciliation_required",
@@ -416,6 +403,7 @@ def create_draft(
         category=payload.category,
         difficulty=payload.difficulty,
         description_markdown=payload.description_markdown,
+        walkthrough_markdown=payload.walkthrough_markdown,
         learning_objectives=payload.learning_objectives,
         prerequisites=payload.prerequisites,
         challenge_type=payload.challenge_type,
@@ -478,6 +466,7 @@ def submit_for_review(
     _: None = Depends(require_csrf),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> ChallengeDraftResponse:
     draft = _get_draft(db, draft_id, for_update=True)
     _require_author(db, user, draft)
@@ -485,6 +474,16 @@ def submit_for_review(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Challenge cannot be submitted from its current state.")
     if draft.flag_ciphertext is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A challenge flag is required before review.")
+    if not is_valid_challenge_flag(decrypt_flag(draft.flag_ciphertext, settings)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Update the challenge flag to the TechGaule{...} format before review.",
+        )
+    if len(draft.walkthrough_markdown.strip()) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A solution walkthrough is required before review.",
+        )
     draft.status = "in_review"
     draft.reviewer_id = None
     db.add(AuditLog(actor_user_id=user.id, event_type="challenge.submitted_for_review", target_id=str(draft.id)))
@@ -508,7 +507,11 @@ def review_draft(
     if draft.author_id == user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authors cannot review their own challenges.")
 
-    next_status = "approved" if payload.decision == "approved" else "changes_requested"
+    next_status = {
+        "approved": "approved",
+        "rejected": "rejected",
+        "requested_changes": "changes_requested",
+    }[payload.decision]
     draft.status = next_status
     draft.reviewer_id = user.id
     db.add(

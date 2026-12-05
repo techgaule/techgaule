@@ -9,7 +9,26 @@ from werkzeug.exceptions import HTTPException
 import techgaule_identity as plugin
 
 
+class FakeUnlockQuery:
+    def __init__(self, unlocked=()):
+        self.unlocked = list(unlocked)
+        self.filters = None
+
+    def filter_by(self, **filters):
+        self.filters = filters
+        return self
+
+    def all(self):
+        return self.unlocked
+
+
 class CTFdIdentityPluginTests(unittest.TestCase):
+    def test_flag_submission_requires_the_techgaule_format_and_length_limit(self):
+        self.assertTrue(plugin._is_valid_flag_submission("TechGaule{valid_flag}"))
+        self.assertFalse(plugin._is_valid_flag_submission("flag{invalid}"))
+        self.assertFalse(plugin._is_valid_flag_submission("TechGaule{nested{flag}}"))
+        self.assertFalse(plugin._is_valid_flag_submission("TechGaule{" + "x" * 4096 + "}"))
+
     def test_production_requires_independent_high_entropy_credentials(self):
         ctfd_secret = secrets.token_hex(32)
         database_password = secrets.token_hex(32)
@@ -338,6 +357,26 @@ class CTFdIdentityPluginTests(unittest.TestCase):
             [{"id": 42, "oauth_id": 7, "team_id": 11}],
         )
 
+    def test_solve_check_is_scoped_to_the_mapped_ctfd_team(self):
+        lookups = []
+
+        class FakeSolveQuery:
+            def filter_by(self, **filters):
+                lookups.append(filters)
+                return self
+
+            def first(self):
+                return object()
+
+        with patch.object(plugin, "Solves", SimpleNamespace(query=FakeSolveQuery())):
+            solved = plugin._ctfd_challenge_has_solve(
+                SimpleNamespace(id=42, team_id=11),
+                7,
+            )
+
+        self.assertTrue(solved)
+        self.assertEqual(lookups, [{"challenge_id": 7, "team_id": 11}])
+
     def test_hint_unlock_uses_ctfd_unlock_api_before_reading_content(self):
         app = Flask(__name__)
         responses = [
@@ -362,15 +401,21 @@ class CTFdIdentityPluginTests(unittest.TestCase):
                 },
             ),
         ]
-        user = SimpleNamespace(id=42)
-        with app.app_context(), patch.object(
-            plugin,
-            "_ctfd_api_request",
-            side_effect=responses,
-        ) as api_request:
+        user = SimpleNamespace(id=42, team_id=11)
+        unlock_query = FakeUnlockQuery()
+        with (
+            app.app_context(),
+            patch.object(plugin, "Unlocks", SimpleNamespace(query=unlock_query)),
+            patch.object(
+                plugin,
+                "_ctfd_api_request",
+                side_effect=responses,
+            ) as api_request,
+        ):
             response = plugin._unlock_ctfd_hint(user, 11, 7)
 
         self.assertEqual(response.get_json()["data"]["content"], "Inspect the headers.")
+        self.assertEqual(unlock_query.filters, {"team_id": 11, "type": "hints"})
         self.assertEqual(
             [call.args[1:3] for call in api_request.call_args_list],
             [
@@ -402,15 +447,49 @@ class CTFdIdentityPluginTests(unittest.TestCase):
                 },
             ),
         ]
-        with app.app_context(), patch.object(
-            plugin,
-            "_ctfd_api_request",
-            side_effect=responses,
+        with (
+            app.app_context(),
+            patch.object(plugin, "Unlocks", SimpleNamespace(query=FakeUnlockQuery())),
+            patch.object(
+                plugin,
+                "_ctfd_api_request",
+                side_effect=responses,
+            ),
         ):
-            response = plugin._unlock_ctfd_hint(SimpleNamespace(id=42), 11, 7)
+            response = plugin._unlock_ctfd_hint(SimpleNamespace(id=42, team_id=11), 11, 7)
 
         self.assertEqual(response[1], 400)
         self.assertEqual(response[0].get_json()["error"], "CTFd rejected the request.")
+
+    def test_hint_unlock_requires_earlier_hints_to_be_unlocked(self):
+        app = Flask(__name__)
+        challenge = SimpleNamespace(
+            status_code=200,
+            get_json=lambda silent=False: {
+                "success": True,
+                "data": {
+                    "hints": [
+                        {"id": 7, "title": "First", "cost": 0},
+                        {"id": 8, "title": "Second", "cost": 0},
+                    ]
+                },
+            },
+        )
+        unlock_query = FakeUnlockQuery()
+        with (
+            app.app_context(),
+            patch.object(plugin, "Unlocks", SimpleNamespace(query=unlock_query)),
+            patch.object(plugin, "_ctfd_api_request", return_value=challenge) as api_request,
+        ):
+            response = plugin._unlock_ctfd_hint(
+                SimpleNamespace(id=42, team_id=11),
+                5,
+                8,
+            )
+
+        self.assertEqual(response[1], 403)
+        self.assertEqual(unlock_query.filters, {"team_id": 11, "type": "hints"})
+        self.assertEqual(api_request.call_count, 1)
 
     def test_personal_statistics_use_self_endpoints_and_hide_locked_challenge_details(self):
         app = Flask(__name__)
@@ -444,7 +523,14 @@ class CTFdIdentityPluginTests(unittest.TestCase):
                 },
             ),
         ]
-        user = SimpleNamespace(id=42)
+        user = SimpleNamespace(
+            id=42,
+            team_id=11,
+            account=SimpleNamespace(
+                get_score=lambda admin: 425,
+                get_place=lambda admin, numeric: 3,
+            ),
+        )
         with app.app_context(), patch.object(
             plugin,
             "_ctfd_api_request",
@@ -460,6 +546,8 @@ class CTFdIdentityPluginTests(unittest.TestCase):
                 ("GET", "/api/v1/users/me/fails"),
             ],
         )
+        self.assertEqual(result["score"], 425)
+        self.assertEqual(result["rank"], 3)
         self.assertEqual(result["solved_challenges"], 2)
         self.assertEqual(result["submission_count"], 5)
         self.assertEqual(result["available_challenges"], 1)
@@ -510,7 +598,16 @@ class CTFdIdentityPluginTests(unittest.TestCase):
             side_effect=responses,
         ):
             with self.assertRaises(HTTPException) as raised:
-                plugin._personal_ctfd_statistics(SimpleNamespace(id=42))
+                plugin._personal_ctfd_statistics(
+                    SimpleNamespace(
+                        id=42,
+                        team_id=11,
+                        account=SimpleNamespace(
+                            get_score=lambda admin: 0,
+                            get_place=lambda admin, numeric: None,
+                        ),
+                    )
+                )
 
         self.assertEqual(raised.exception.code, 503)
 
@@ -526,7 +623,16 @@ class CTFdIdentityPluginTests(unittest.TestCase):
             return_value=unavailable,
         ):
             with self.assertRaises(HTTPException) as raised:
-                plugin._personal_ctfd_statistics(SimpleNamespace(id=42))
+                plugin._personal_ctfd_statistics(
+                    SimpleNamespace(
+                        id=42,
+                        team_id=11,
+                        account=SimpleNamespace(
+                            get_score=lambda admin: 0,
+                            get_place=lambda admin, numeric: None,
+                        ),
+                    )
+                )
 
         self.assertEqual(raised.exception.code, 503)
 

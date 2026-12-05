@@ -579,7 +579,7 @@ class ChallengeDraft(TimestampMixin, Base):
     __tablename__ = "challenge_drafts"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'in_review', 'changes_requested', 'approved', 'publishing', "
+            "status IN ('draft', 'in_review', 'changes_requested', 'approved', 'rejected', 'publishing', "
             "'publishing_failed', 'reconciliation_required', 'published', 'archived')",
             name="ck_challenge_drafts_status",
         ),
@@ -607,6 +607,9 @@ class ChallengeDraft(TimestampMixin, Base):
     category: Mapped[str] = mapped_column(String(80), nullable=False)
     difficulty: Mapped[str] = mapped_column(String(24), nullable=False)
     description_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    walkthrough_markdown: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
     learning_objectives: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     prerequisites: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     challenge_type: Mapped[str] = mapped_column(String(32), nullable=False, default="standard")
@@ -626,6 +629,27 @@ class ChallengeDraft(TimestampMixin, Base):
     publish_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ctfd_challenge_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class CtfdChallengeAttempt(Base):
+    __tablename__ = "ctfd_challenge_attempts"
+    __table_args__ = (
+        CheckConstraint("challenge_id > 0", name="ck_ctfd_challenge_attempts_challenge_id"),
+        Index("ix_ctfd_challenge_attempts_created", "created_at"),
+        Index(
+            "ix_ctfd_challenge_attempts_user_challenge_created",
+            "user_id",
+            "challenge_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    challenge_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class ChallengeReview(TimestampMixin, Base):

@@ -7,7 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,8 +17,10 @@ from app.dependencies import get_current_user, require_csrf, require_platform_pe
 from app.models import (
     AuditLog,
     CtfdSsoGrant,
+    CtfdChallengeAttempt,
     CtfdTeamMapping,
     CtfdUserMapping,
+    ChallengeDraft,
     Organization,
     OrganizationMember,
     Role,
@@ -40,6 +42,8 @@ from app.schemas import (
     CtfdPersonalStatistics,
     CtfdPersonalStatisticsResponse,
     CtfdStatisticsStatus,
+    CtfdWalkthroughResponse,
+    is_valid_challenge_flag,
 )
 from app.schemas import (
     CtfdConsumeRequest,
@@ -67,6 +71,12 @@ from app.security import digest_token, generate_token
 router = APIRouter(prefix="/ctfd", tags=["CTFd integration"])
 MAX_HANDOFFS_PER_WINDOW = 10
 HANDOFF_WINDOW = timedelta(minutes=10)
+CTFD_ATTEMPT_WINDOW = timedelta(minutes=1)
+CTFD_ATTEMPT_LIMIT = 5
+
+
+def _personal_statistics_cache_key(user: User, identity: CtfdIdentity) -> str:
+    return f"user:{user.id}:{identity['ctfd_user_id']}:{identity['ctfd_team_id']}"
 
 
 def get_ctfd_client(
@@ -206,7 +216,7 @@ def personal_ctfd_statistics(
         )
 
     cached = personal_statistics_cache.get_or_load(
-        f"user:{user.id}:{identity['ctfd_user_id']}:{identity['ctfd_team_id']}",
+        _personal_statistics_cache_key(user, identity),
         lambda: load_personal_statistics(client, identity),
     )
     return CtfdPersonalStatisticsResponse(
@@ -296,7 +306,7 @@ def get_ctfd_challenge(
                     id=int(hint["id"]),
                     title=str(hint.get("title") or "Hint"),
                     cost=int(hint.get("cost") or 0),
-                    content=hint.get("content") if isinstance(hint.get("content"), str) else None,
+                    content=None,
                 )
             )
         except (KeyError, TypeError, ValueError) as error:
@@ -323,6 +333,73 @@ def get_ctfd_challenge(
         ) from error
 
 
+@router.get(
+    "/challenges/{challenge_id}/walkthrough",
+    response_model=CtfdWalkthroughResponse,
+)
+def get_ctfd_challenge_walkthrough(
+    challenge_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    client: CtfdIntegrationClient = Depends(get_ctfd_client),
+) -> CtfdWalkthroughResponse:
+    if challenge_id <= 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Walkthrough not found.")
+    identity = _challenge_identity(user, db)
+    solved = client.request_json(
+        "/plugins/techgaule/challenges/solved",
+        {**identity, "challenge_id": challenge_id},
+    )
+    if isinstance(solved, dict) and solved.get("solved") is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solve this challenge to unlock its walkthrough.",
+        )
+    if not isinstance(solved, dict) or solved.get("solved") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CTFd could not verify the challenge solve.",
+        )
+
+    draft = db.scalar(
+        select(ChallengeDraft).where(
+            ChallengeDraft.ctfd_challenge_id == challenge_id,
+            ChallengeDraft.status == "published",
+        )
+    )
+    if draft is None or not draft.walkthrough_markdown.strip():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Walkthrough not found.")
+    return CtfdWalkthroughResponse(
+        challenge_id=challenge_id,
+        markdown=draft.walkthrough_markdown,
+    )
+
+
+def _reserve_ctfd_attempt(db: Session, user: User, challenge_id: int) -> None:
+    now = utcnow()
+    cutoff = now - CTFD_ATTEMPT_WINDOW
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    db.execute(
+        delete(CtfdChallengeAttempt).where(CtfdChallengeAttempt.created_at < cutoff)
+    )
+    recent_attempts = db.scalar(
+        select(func.count(CtfdChallengeAttempt.id)).where(
+            CtfdChallengeAttempt.user_id == user.id,
+            CtfdChallengeAttempt.challenge_id == challenge_id,
+            CtfdChallengeAttempt.created_at >= cutoff,
+        )
+    ) or 0
+    if recent_attempts >= CTFD_ATTEMPT_LIMIT:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Limit reached: five flag attempts per challenge per minute.",
+            headers={"Retry-After": "60"},
+        )
+    db.add(CtfdChallengeAttempt(user_id=user.id, challenge_id=challenge_id, created_at=now))
+    db.commit()
+
+
 @router.post(
     "/challenges/attempt",
     response_model=CtfdAttemptResponse,
@@ -335,6 +412,12 @@ def submit_ctfd_flag(
     client: CtfdIntegrationClient = Depends(get_ctfd_client),
 ) -> CtfdAttemptResponse:
     identity = _challenge_identity(user, db)
+    if len(payload.submission) > 4096 or not is_valid_challenge_flag(payload.submission):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Flag must match the TechGaule{...} format and be at most 4096 characters.",
+        )
+    _reserve_ctfd_attempt(db, user, payload.challenge_id)
     data = client.request_json(
         "/plugins/techgaule/challenges/attempt",
         {
@@ -352,6 +435,10 @@ def submit_ctfd_flag(
         "paused",
         "partial",
     }
+    if result == "correct":
+        personal_statistics_cache.invalidate(
+            _personal_statistics_cache_key(user, identity)
+        )
     return CtfdAttemptResponse(
         status=result if isinstance(result, str) and result in allowed else "unknown"
     )

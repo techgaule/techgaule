@@ -9,6 +9,7 @@ import type {
   ChallengeDetail,
   ChallengeHint,
   ChallengePage,
+  ChallengeWalkthrough,
 } from "@/modules/ctf/contracts";
 import SafeMarkdown from "@/components/markdown/SafeMarkdown";
 
@@ -21,7 +22,7 @@ function attemptMessage(status: AttemptResult["status"]): string {
     case "already_solved":
       return "This challenge is already solved for your CTFd account.";
     case "ratelimited":
-      return "Too many attempts. Please wait before trying again.";
+      return "Too many attempts. The limit is five attempts per challenge per minute.";
     case "paused":
       return "Submissions are paused right now.";
     case "partial":
@@ -59,6 +60,12 @@ export default function ChallengesPage() {
   const [attemptResult, setAttemptResult] = useState("");
   const [hintLoading, setHintLoading] = useState<number | null>(null);
   const [hintError, setHintError] = useState("");
+  const [walkthrough, setWalkthrough] = useState<ChallengeWalkthrough | null>(null);
+  const [walkthroughLoadingId, setWalkthroughLoadingId] = useState<number | null>(null);
+  const [walkthroughError, setWalkthroughError] = useState<{
+    challengeId: number;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -152,6 +159,27 @@ export default function ChallengesPage() {
     setDetailFailure(null);
     setAttemptResult("");
     setHintError("");
+    setWalkthrough(null);
+    setWalkthroughError(null);
+    setWalkthroughLoadingId(null);
+  }
+
+  async function revealWalkthrough(challengeId: number) {
+    setWalkthroughLoadingId(challengeId);
+    setWalkthroughError(null);
+    try {
+      const result = await apiRequest<ChallengeWalkthrough>(
+        `/ctfd/challenges/${challengeId}/walkthrough`,
+      );
+      setWalkthrough(result);
+    } catch (reason) {
+      setWalkthroughError({
+        challengeId,
+        message: reason instanceof Error ? reason.message : "The walkthrough could not be loaded.",
+      });
+    } finally {
+      setWalkthroughLoadingId((current) => current === challengeId ? null : current);
+    }
   }
 
   async function submitFlag(event: FormEvent<HTMLFormElement>) {
@@ -166,10 +194,18 @@ export default function ChallengesPage() {
       });
       setFlag("");
       setAttemptResult(attemptMessage(result.status));
+      if (result.status === "correct" || result.status === "already_solved") {
+        setChallenge((current) => current ? { ...current, solved_by_me: true } : current);
+        void revealWalkthrough(selectedId);
+      }
       setRefresh((value) => value + 1);
       setDetailRefresh((value) => value + 1);
     } catch (reason) {
-      setAttemptResult(reason instanceof Error ? reason.message : "Submission failed.");
+      setAttemptResult(
+        reason instanceof ApiError && reason.status === 429
+          ? "Attempt limit reached: five submissions per challenge per minute."
+          : reason instanceof Error ? reason.message : "Submission failed.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -209,6 +245,9 @@ export default function ChallengesPage() {
   }
 
   const needsCtfLink = catalogueStatus === 409;
+  const orderedHints = challenge
+    ? [...challenge.hints].sort((left, right) => left.id - right.id)
+    : [];
 
   return (
     <main className="account-page">
@@ -388,25 +427,32 @@ export default function ChallengesPage() {
                   <div className="ctf-detail-block">
                     <h3>Hints</h3>
                     <ul className="ctf-hint-list">
-                      {challenge.hints.map((hint) => (
-                        <li className="ctf-hint" key={hint.id}>
-                          <strong>{hint.title}</strong>
-                          {hint.content !== null ? (
-                            <p>{hint.content}</p>
-                          ) : (
-                            <button
-                              className="button button-secondary"
-                              type="button"
-                              disabled={hintLoading === hint.id}
-                              onClick={() => void unlockHint(hint)}
-                            >
-                              {hintLoading === hint.id
-                                ? "Unlocking…"
-                                : hint.cost > 0 ? `Unlock for ${hint.cost} points` : "Reveal hint"}
-                            </button>
-                          )}
-                        </li>
-                      ))}
+                      {orderedHints.map((hint, index) => {
+                        const previousHintLocked = orderedHints
+                          .slice(0, index)
+                          .some((previousHint) => previousHint.content === null);
+                        return (
+                          <li className="ctf-hint" key={hint.id}>
+                            <strong>{hint.title}</strong>
+                            {hint.content !== null ? (
+                              <p>{hint.content}</p>
+                            ) : (
+                              <button
+                                className="button button-secondary"
+                                type="button"
+                                disabled={hintLoading === hint.id || previousHintLocked}
+                                onClick={() => void unlockHint(hint)}
+                              >
+                                {hintLoading === hint.id
+                                  ? "Unlocking…"
+                                  : previousHintLocked
+                                    ? "Unlock the previous hint first"
+                                    : hint.cost > 0 ? `Unlock for ${hint.cost} points` : "Reveal hint"}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                     {hintError ? <p className="auth-alert auth-alert-error" role="alert">{hintError}</p> : null}
                   </div>
@@ -421,14 +467,39 @@ export default function ChallengesPage() {
                       maxLength={4096}
                       value={flag}
                       onChange={(event) => setFlag(event.target.value)}
-                      placeholder="Enter your flag"
+                      placeholder="TechGaule{...}"
                     />
+                    <small>Expected flag format: <code>TechGaule&#123;...&#125;</code></small>
                   </label>
                   <button className="button button-primary" type="submit" disabled={submitting || !flag.trim()}>
                     {submitting ? "Submitting…" : "Submit flag"}
                   </button>
                 </form>
                 {attemptResult ? <p className="ctf-attempt-result" role="status">{attemptResult}</p> : null}
+                {challenge.solved_by_me ? (
+                  <div className="ctf-detail-block">
+                    {walkthrough?.challenge_id === challenge.id ? (
+                      <>
+                        <h3>Solution walkthrough</h3>
+                        <SafeMarkdown className="ctf-description" source={walkthrough.markdown} />
+                      </>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        type="button"
+                        disabled={walkthroughLoadingId === challenge.id}
+                        onClick={() => void revealWalkthrough(challenge.id)}
+                      >
+                        {walkthroughLoadingId === challenge.id ? "Loading walkthrough…" : "Reveal walkthrough"}
+                      </button>
+                    )}
+                    {walkthroughError?.challengeId === challenge.id ? (
+                      <p className="auth-alert auth-alert-error" role="alert">{walkthroughError.message}</p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="account-muted">Solve the challenge to unlock its walkthrough.</p>
+                )}
               </>
             ) : null}
           </section>

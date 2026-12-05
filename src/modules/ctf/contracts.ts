@@ -45,6 +45,11 @@ export type AttemptResult = {
     | "unknown";
 };
 
+export type ChallengeWalkthrough = {
+  challenge_id: number;
+  markdown: string;
+};
+
 export type CtfdTeam = {
   id: string;
   label: string;
@@ -75,6 +80,8 @@ export type StatisticsResponse<T> = {
 export type CategoryCount = { category: string; count: number };
 
 export type PersonalStatistics = {
+  score: number;
+  rank: number | null;
   solved_challenges: number;
   submission_count: number;
   successful_submissions: number;
@@ -119,6 +126,7 @@ export type ChallengeDraft = {
   difficulty: string;
   description_markdown: string;
   description_html: string;
+  walkthrough_markdown: string;
   learning_objectives: string[];
   prerequisites: string[];
   challenge_type: string;
@@ -130,6 +138,7 @@ export type ChallengeDraft = {
     | "in_review"
     | "changes_requested"
     | "approved"
+    | "rejected"
     | "publishing"
     | "publishing_failed"
     | "reconciliation_required"
@@ -176,6 +185,7 @@ export type AdminSummary = {
   drafts: number;
   pending_reviews: number;
   approved: number;
+  rejected: number;
   publishing: number;
   published: number;
   publishing_failures: number;

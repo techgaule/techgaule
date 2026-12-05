@@ -120,10 +120,11 @@ Base path: `/api/v1`
 | POST | `/ctfd/sso/status` | CTFd-plugin-only live user, email-verification, and team-membership check |
 | GET | `/ctfd/challenges` | Read the current user's visible CTFd challenges, with search, category/difficulty filters, and pagination |
 | GET | `/ctfd/challenges/{challenge_id}` | Read CTFd-owned challenge details, files, hint state, and user-specific solve state |
-| GET | `/ctfd/statistics/me` | Read the authenticated user's CTFd solve, submission, category-progress, and recent-solve statistics |
+| GET | `/ctfd/challenges/{challenge_id}/walkthrough` | Read authoring-stored walkthrough content only after CTFd confirms the mapped team solved the challenge |
+| GET | `/ctfd/statistics/me` | Read the authenticated user's CTFd score, rank, solve, submission, category-progress, and recent-solve statistics |
 | GET | `/ctfd/statistics/admin` | Read platform-wide CTFd aggregates; requires the `platform.admin` permission |
-| POST | `/ctfd/challenges/attempt` | Submit a flag to CTFd for the mapped user/team |
-| POST | `/ctfd/challenges/{challenge_id}/hints/{hint_id}/unlock` | Ask CTFd to unlock and charge for a hint |
+| POST | `/ctfd/challenges/attempt` | Validate `TechGaule{...}`, enforce five attempts per user/challenge/minute, and submit to CTFd |
+| POST | `/ctfd/challenges/{challenge_id}/hints/{hint_id}/unlock` | Ask CTFd to unlock and charge for the next hint in sequence |
 | GET | `/ctfd/challenges/{challenge_id}/files/{file_index}` | Re-authorize and proxy a CTFd-signed attachment without returning its signed URL |
 | GET | `/challenge-management/capabilities` | Read the signed-in user's platform challenge permissions |
 | GET/POST | `/challenge-management/drafts` | List owned drafts / create an encrypted-flag challenge draft |

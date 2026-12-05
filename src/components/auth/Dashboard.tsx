@@ -183,8 +183,11 @@ function DashboardHeader({ user, onLogout }: { user: ApiUser; onLogout: () => vo
   return (
     <header className="account-header">
       <div>
-        <Link href="/" className="account-back-link">← TechGaule home</Link>
-        <p className="eyebrow">Learner dashboard</p>
+        <div className="dashboard-breadcrumb">
+          <Link href="/" className="account-back-link">← TechGaule home</Link>
+          <span aria-hidden="true">/</span>
+          <p className="eyebrow">Learner dashboard</p>
+        </div>
         <h1>Welcome, {user.full_name}</h1>
         <p className="account-muted">
           Your learning journey, account details, and community spaces.
@@ -203,6 +206,9 @@ function DashboardHeader({ user, onLogout }: { user: ApiUser; onLogout: () => vo
 export default function Dashboard() {
   const router = useRouter();
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [ctfScore, setCtfScore] = useState<{ score: number; rank: number | null } | null>(null);
+  const [ctfScoreLoading, setCtfScoreLoading] = useState(true);
+  const [ctfScoreUnavailable, setCtfScoreUnavailable] = useState(false);
   const [enrollments, setEnrollments] = useState<LearningEnrollment[]>([]);
   const [availablePaths, setAvailablePaths] = useState<LearningPath[]>([]);
   const [achievements, setAchievements] = useState<LearningAchievement[]>([]);
@@ -211,6 +217,33 @@ export default function Dashboard() {
   const [activeSection, setActiveSection] = useState("overview");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<StatisticsResponse<PersonalStatistics>>("/ctfd/statistics/me")
+      .then((result) => {
+        if (!active) return;
+        if (result.statistics) {
+          setCtfScore({
+            score: result.statistics.score,
+            rank: result.statistics.rank,
+          });
+        } else if (result.status === "unavailable") {
+          setCtfScore({ score: 0, rank: null });
+        } else {
+          setCtfScoreUnavailable(true);
+        }
+      })
+      .catch(() => {
+        if (active) setCtfScoreUnavailable(true);
+      })
+      .finally(() => {
+        if (active) setCtfScoreLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     Promise.all([
@@ -294,7 +327,7 @@ export default function Dashboard() {
       <div className="dashboard-shell">
         <aside className="dashboard-sidebar" aria-label="Dashboard navigation">
           <Link href="/" className="dashboard-brand"><span className="dashboard-brand-mark">TG</span><span>TechGaule</span></Link>
-          <nav>
+          <nav aria-label="Learner navigation">
             {[
               ["overview", "Overview"],
               ["learning", "Learning Paths"],
@@ -309,10 +342,13 @@ export default function Dashboard() {
             ))}
             <Link href="/profile">My Profile</Link>
             <Link href="/profile">Account &amp; Security</Link>
-            <Link href="/organizations">Organizations &amp; Teams</Link>
-            <Link href="/challenge-management">Challenge Studio</Link>
-            <Link href="/academy/admin">Academy Content</Link>
           </nav>
+          {data.capabilities.can_access_challenge_studio || data.capabilities.can_access_academy_content ? (
+            <nav className="dashboard-admin-nav" aria-label="Creator and administrator tools">
+              {data.capabilities.can_access_challenge_studio ? <Link href="/challenge-management">Challenge Studio</Link> : null}
+              {data.capabilities.can_access_academy_content ? <Link href="/academy/admin">Academy Content</Link> : null}
+            </nav>
+          ) : null}
           <button className="dashboard-sidebar-logout" type="button" onClick={() => void logout()} disabled={busy}>Logout</button>
         </aside>
         <div className="dashboard-main">
@@ -324,7 +360,21 @@ export default function Dashboard() {
               <section className="account-stats" aria-label="Learning statistics">
                 <article className="account-stat"><span>Learning paths enrolled</span><strong>{data.learning_paths_enrolled}</strong></article>
                 <article className="account-stat"><span>Completed modules</span><strong>{data.completed_learning_modules}</strong></article>
-                <article className="account-stat"><span>Challenge points</span><strong>Unavailable</strong></article>
+                <article className="account-stat">
+                  <span>Challenge points</span>
+                  <div className="dashboard-points">
+                    <strong>
+                      {ctfScore
+                        ? `${ctfScore.score} pts`
+                        : ctfScoreLoading ? "Loading…" : ctfScoreUnavailable ? "Unavailable" : "—"}
+                    </strong>
+                    <span className="dashboard-rank-badge">
+                      {ctfScore
+                        ? ctfScore.rank === null ? "Unranked" : `Rank #${ctfScore.rank}`
+                        : ctfScoreUnavailable ? "Unavailable" : " "}
+                    </span>
+                  </div>
+                </article>
               </section>
               <section className="account-panel">
                 <div className="account-panel-heading"><div><h2>Account overview</h2><p>Manage your profile and account security.</p></div><Link className="path-link" href="/profile">Edit profile →</Link></div>

@@ -25,6 +25,10 @@ export type DashboardResponse = {
   organization_roles: string[];
   learning_paths_enrolled: number;
   completed_learning_modules: number;
+  capabilities: {
+    can_access_challenge_studio: boolean;
+    can_access_academy_content: boolean;
+  };
   challenge_status: "unavailable" | "available";
   notice: string;
 };

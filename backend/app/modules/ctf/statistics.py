@@ -90,6 +90,10 @@ class StatisticsCache(Generic[T]):
         with self._lock:
             self._entries.clear()
 
+    def invalidate(self, key: str) -> None:
+        with self._lock:
+            self._entries.pop(key, None)
+
 
 personal_statistics_cache: StatisticsCache[dict] = StatisticsCache()
 admin_statistics_cache: StatisticsCache[dict] = StatisticsCache()

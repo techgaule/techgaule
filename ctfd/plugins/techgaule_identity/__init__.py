@@ -1,6 +1,7 @@
 import hashlib
 import math
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
@@ -12,7 +13,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.engine import make_url
 
 from CTFd.cache import clear_team_session, clear_user_session
-from CTFd.models import Teams, Users, db
+from CTFd.models import Solves, Teams, Unlocks, Users, db
 from CTFd.plugins import bypass_csrf_protection
 from CTFd.utils import get_config
 from CTFd.utils.security.auth import login_user, logout_user
@@ -353,6 +354,24 @@ def _challenge_id(data):
     return challenge_id
 
 
+def _is_valid_flag_submission(submission):
+    return (
+        isinstance(submission, str)
+        and len(submission) <= 4096
+        and re.fullmatch(r"TechGaule\{[^{}\r\n]+\}", submission) is not None
+    )
+
+
+def _ctfd_challenge_has_solve(user, challenge_id):
+    return (
+        Solves.query.filter_by(
+            challenge_id=challenge_id,
+            team_id=user.team_id,
+        ).first()
+        is not None
+    )
+
+
 def _personal_ctfd_statistics(user):
     challenges_response = _ctfd_api_request(user, "GET", "/api/v1/challenges")
     solves_response = _ctfd_api_request(user, "GET", "/api/v1/users/me/solves")
@@ -387,6 +406,23 @@ def _personal_ctfd_statistics(user):
         or isinstance(fail_count, bool)
         or not isinstance(fail_count, int)
         or fail_count < 0
+    ):
+        abort(503)
+    account = user.account
+    score = account.get_score(admin=True)
+    rank = account.get_place(admin=True, numeric=True)
+    if (
+        isinstance(score, bool)
+        or not isinstance(score, int)
+        or score < 0
+        or (
+            rank is not None
+            and (
+                isinstance(rank, bool)
+                or not isinstance(rank, int)
+                or rank < 0
+            )
+        )
     ):
         abort(503)
 
@@ -465,6 +501,8 @@ def _personal_ctfd_statistics(user):
     recent_solves.sort(key=lambda item: item["solved_at"], reverse=True)
     successful_submissions = len(solves)
     return {
+        "score": score,
+        "rank": rank if rank else None,
         "solved_challenges": successful_submissions,
         "submission_count": successful_submissions + fail_count,
         "successful_submissions": successful_submissions,
@@ -501,30 +539,49 @@ def _unlock_ctfd_hint(user, challenge_id, hint_id):
     hints = challenge_body["data"].get("hints")
     if not isinstance(hints, list):
         abort(503)
-    hint = next(
-        (
-            item
-            for item in hints
-            if isinstance(item, dict) and item.get("id") == hint_id
-        ),
-        None,
-    )
-    if hint is None:
+    hint_ids = []
+    for item in hints:
+        if (
+            not isinstance(item, dict)
+            or isinstance(item.get("id"), bool)
+            or not isinstance(item.get("id"), int)
+            or item["id"] <= 0
+        ):
+            abort(503)
+        hint_ids.append(item["id"])
+    if len(set(hint_ids)) != len(hint_ids):
+        abort(503)
+    hint_ids.sort()
+    if hint_id not in hint_ids:
         abort(404)
+    unlocked_hint_ids = {
+        item.target
+        for item in Unlocks.query.filter_by(team_id=user.team_id, type="hints").all()
+    }
+    if hint_id in unlocked_hint_ids:
+        hint = next(item for item in hints if item["id"] == hint_id)
+        if "content" in hint:
+            if not isinstance(hint.get("content"), str):
+                abort(503)
+            return jsonify(
+                {
+                    "success": True,
+                    "data": {
+                        "id": hint_id,
+                        "title": hint.get("title", "Hint"),
+                        "cost": hint.get("cost", 0),
+                        "content": hint["content"],
+                    },
+                }
+            )
+        response = _ctfd_api_request(user, "GET", f"/api/v1/hints/{hint_id}")
+        return _safe_ctfd_api_response(response)
+    if any(previous_id not in unlocked_hint_ids for previous_id in hint_ids[:hint_ids.index(hint_id)]):
+        return jsonify({"success": False, "error": "Unlock earlier hints first."}), 403
+    hint = next(item for item in hints if item["id"] == hint_id)
     if "content" in hint:
         if not isinstance(hint.get("content"), str):
             abort(503)
-        return jsonify(
-            {
-                "success": True,
-                "data": {
-                    "id": hint_id,
-                    "title": hint.get("title", "Hint"),
-                    "cost": hint.get("cost", 0),
-                    "content": hint["content"],
-                },
-            }
-        )
 
     unlock_response = _ctfd_api_request(
         user,
@@ -661,13 +718,20 @@ def load(app):
         )
         return _safe_ctfd_api_response(response)
 
+    @app.route("/plugins/techgaule/challenges/solved", methods=["POST"])
+    @bypass_csrf_protection
+    def techgaule_challenge_solved():
+        user, data = _integration_challenge_user()
+        challenge_id = _challenge_id(data)
+        return jsonify({"solved": _ctfd_challenge_has_solve(user, challenge_id)})
+
     @app.route("/plugins/techgaule/challenges/attempt", methods=["POST"])
     @bypass_csrf_protection
     def techgaule_challenge_attempt():
         user, data = _integration_challenge_user()
         challenge_id = _challenge_id(data)
         submission = data.get("submission")
-        if not isinstance(submission, str) or not submission.strip() or len(submission) > 4096:
+        if not _is_valid_flag_submission(submission):
             abort(400)
         response = _ctfd_api_request(
             user,

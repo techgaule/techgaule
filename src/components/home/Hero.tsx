@@ -25,6 +25,7 @@ export default function Hero() {
             <br />
             Think Like a <span>Defender.</span>
           </h1>
+          <p className="hero-tagline">Gaule ko Soch, Hacker ko Approach.</p>
           <p className="hero-description">
             Build real cybersecurity skills through guided learning, hands-on
             labs, and practical CTF challenges. Learn, experiment, and grow with

@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -53,6 +54,25 @@ def get_current_user(
     return user
 
 
+def has_platform_permission(
+    db: Session,
+    user_id: UUID,
+    permission_key: str,
+) -> bool:
+    permission_id = db.scalar(
+        select(Permission.id)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(Role, Role.id == RolePermission.role_id)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(
+            UserRole.user_id == user_id,
+            Role.scope == "platform",
+            Permission.key == permission_key,
+        )
+    )
+    return permission_id is not None
+
+
 def require_csrf(
     request: Request,
     db: Session = Depends(get_db),
@@ -81,18 +101,7 @@ def require_platform_permission(permission_key: str) -> Callable:
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        permission = db.scalar(
-            select(Permission)
-            .join(RolePermission, RolePermission.permission_id == Permission.id)
-            .join(Role, Role.id == RolePermission.role_id)
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(
-                UserRole.user_id == user.id,
-                Role.scope == "platform",
-                Permission.key == permission_key,
-            )
-        )
-        if permission is None:
+        if not has_platform_permission(db, user.id, permission_key):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions.")
         return user
 

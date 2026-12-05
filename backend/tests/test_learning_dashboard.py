@@ -9,7 +9,9 @@ from app.models import (
     LearningPath,
     LearningProgress,
     Notification,
+    Role,
     User,
+    UserRole,
 )
 from app.models import UserProfile
 
@@ -49,6 +51,12 @@ def test_dashboard_learning_enrollment_and_progress_are_user_scoped(api):
     dashboard = client.get("/api/v1/users/me/dashboard")
     assert current_user.status_code == dashboard.status_code == 200
     assert dashboard.json()["user"] == current_user.json()
+    assert dashboard.json()["capabilities"] == {
+        "can_access_challenge_studio": False,
+        "can_access_academy_content": False,
+    }
+    assert client.get("/api/v1/challenge-management/drafts").status_code == 403
+    assert client.get("/api/v1/academy/admin/modules").status_code == 403
 
     with Session() as db:
         path, _ = add_learning_path(db)
@@ -82,6 +90,25 @@ def test_dashboard_learning_enrollment_and_progress_are_user_scoped(api):
     item = enrollments.json()["items"][0]
     assert item["progress_percent"] == 50
     assert item["completed_modules"] == 1
+
+
+def test_dashboard_capabilities_follow_platform_permissions(api):
+    client, sender, Session = api
+    register_and_verify(client, sender)
+    with Session() as db:
+        user = db.scalar(select(User).where(User.username == "learner"))
+        author_role = db.scalar(
+            select(Role).where(Role.scope == "platform", Role.name == "challenge_author")
+        )
+        db.add(UserRole(user_id=user.id, role_id=author_role.id))
+        db.commit()
+
+    dashboard = client.get("/api/v1/users/me/dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.json()["capabilities"] == {
+        "can_access_challenge_studio": True,
+        "can_access_academy_content": False,
+    }
 
 
 def test_duplicate_enrollment_and_cross_user_progress_are_rejected(api):

@@ -98,11 +98,12 @@
 - [x] Add platform-scoped author/reviewer permissions and challenge draft/review/attachment persistence.
 - [x] Add encrypted-at-rest unpublished flags; never return flag plaintext, and clear ciphertext only after confirmed CTFd publication.
 - [x] Add safe Markdown rendering, file type/signature checks, archive path checks, per-file/count/total size limits, and owner-bound attachment access.
-- [x] Add author draft/edit/submit, independent review/changes-requested/rejection, and audit history.
+- [x] Add author draft/edit/submit, independent review/changes-requested/terminal rejection, and audit history.
 - [x] Add idempotent CTFd publishing with a hidden-first challenge, static flag, difficulty tag, file uploads, and visible-on-confirmation transition.
 - [x] Add responsive authoring, review queue, publication status, and safe preview screens.
 - [x] Add focused authorization, encryption, sanitization, upload, publish-failure, idempotency, and migration tests.
 - [ ] Verify the API token, CTFd permissions, file upload, and publish/archive flow against the installed live CTFd after M5A blockers are resolved.
+- [ ] Confirm deployed CTFd attachment storage is isolated from the TechGaule frontend origin and complete the staging attachment checks.
 
 M6.1 enables only CTFd's `standard` challenge type. Dynamic challenge support remains disabled until its presence and API contract are verified in the deployed CTFd/plugin configuration. Expected flags are held as Fernet ciphertext while unpublished and removed only after CTFd confirms successful publication. M6.2 allows retry only when a CTFd ID is known. Ambiguous create outcomes enter `reconciliation_required`; a publisher must verify one unique CTFd record and bind its ID before retry. A stale operation with no known ID is quarantined, never retried as a new create. M5A remains blocked.
 
@@ -187,3 +188,11 @@ Verification on 2026-12-02: the full backend suite passed (103 tests) with `TEST
 - [ ] Exercise session revocation and email rate limits against the supported PostgreSQL deployment with concurrency/load tests.
 
 Verification on 2026-12-02: the full backend suite passed (109 tests) using the existing project `.venv` with `TEST_DATABASE_URL` unset; API and migration fixtures used isolated SQLite databases. SMTP delivery tests use mocked transport objects only; no live email was sent. `pnpm lint`, `pnpm exec tsc --noEmit`, and `pnpm build` passed, and the local home, Terms, and Privacy routes returned HTTP 200. No project database migration, Docker operation, or volume operation was performed.
+
+## Pre-launch CTFd and trust verification
+
+- [x] Add a staging-only [CTFd pre-launch smoke checklist](./ctfd-pre-launch-smoke-checklist.md) for identity/team mapping, least-privilege tokens, solve and hint scoring, attachment delivery, and outage recovery.
+- [x] Add a draft Rules of Engagement & Ethics page and footer link alongside the draft Terms and Privacy pages.
+- [ ] Execute the checklist against staging with dedicated test accounts; no live CTFd checks were run for this slice.
+- [ ] Complete legal/operator review and publish a monitored security contact before public registration.
+- [ ] Confirm the deployed file-storage domain/origin and validate forced-download headers on real CTFd attachments.

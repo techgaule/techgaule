@@ -196,7 +196,7 @@ class CtfdChallengePage(APIModel):
 
 class CtfdAttemptRequest(APIModel):
     challenge_id: int = Field(gt=0)
-    submission: str = Field(min_length=1, max_length=4096)
+    submission: str
 
     @field_validator("submission")
     @classmethod
@@ -446,9 +446,13 @@ ChallengeDifficulty = Literal["beginner", "easy", "intermediate", "advanced", "e
 
 def _validate_challenge_flag(value: str) -> str:
     value = value.strip()
-    if not value or any(ord(character) < 32 or ord(character) == 127 for character in value):
-        raise ValueError("Flag must be non-empty and contain no control characters.")
+    if not re.fullmatch(r"TechGaule\{[^{}\r\n]+\}", value):
+        raise ValueError("Flag must match the TechGaule{...} format.")
     return value
+
+
+def is_valid_challenge_flag(value: str) -> bool:
+    return re.fullmatch(r"TechGaule\{[^{}\r\n]+\}", value) is not None
 
 
 class ChallengeDraftCreate(APIModel):
@@ -468,6 +472,7 @@ class ChallengeDraftCreate(APIModel):
     challenge_type: Literal["standard"] = "standard"
     point_value: Annotated[int, Field(ge=1, le=100000)]
     flag: Annotated[str, Field(min_length=1, max_length=512)]
+    walkthrough_markdown: Annotated[str, Field(min_length=10, max_length=20000)]
 
     @field_validator("flag")
     @classmethod
@@ -494,6 +499,7 @@ class ChallengeDraftUpdate(APIModel):
     challenge_type: Literal["standard"] | None = None
     point_value: Annotated[int | None, Field(ge=1, le=100000)] = None
     flag: Annotated[str | None, Field(min_length=1, max_length=512)] = None
+    walkthrough_markdown: Annotated[str | None, Field(min_length=10, max_length=20000)] = None
 
     @field_validator("flag")
     @classmethod
@@ -569,6 +575,7 @@ class ChallengeDraftResponse(APIModel):
     difficulty: str
     description_markdown: str
     description_html: str
+    walkthrough_markdown: str
     learning_objectives: list[str]
     prerequisites: list[str]
     challenge_type: str
@@ -580,6 +587,7 @@ class ChallengeDraftResponse(APIModel):
         "in_review",
         "changes_requested",
         "approved",
+        "rejected",
         "publishing",
         "publishing_failed",
         "reconciliation_required",
@@ -609,6 +617,7 @@ class ChallengeAdminSummary(APIModel):
     drafts: int
     pending_reviews: int
     approved: int
+    rejected: int
     publishing: int
     published: int
     publishing_failures: int
@@ -667,12 +676,19 @@ class CtfdRecentSolve(APIModel):
 
 
 class CtfdPersonalStatistics(APIModel):
+    score: int = Field(ge=0)
+    rank: int | None = Field(default=None, ge=1)
     solved_challenges: int = Field(ge=0)
     submission_count: int = Field(ge=0)
     successful_submissions: int = Field(ge=0)
     available_challenges: int = Field(ge=0)
     category_progress: list[CtfdCategoryProgress]
     recent_solves: list[CtfdRecentSolve]
+
+
+class CtfdWalkthroughResponse(APIModel):
+    challenge_id: int = Field(gt=0)
+    markdown: str = Field(min_length=1, max_length=20000)
 
 
 class CtfdPersonalStatisticsResponse(APIModel):

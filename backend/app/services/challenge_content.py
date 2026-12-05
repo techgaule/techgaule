@@ -27,6 +27,13 @@ ALLOWED_ATTACHMENT_TYPES = {
     ".jpeg": "image/jpeg",
     ".txt": "text/plain",
     ".zip": "application/zip",
+    ".pcap": "application/vnd.tcpdump.pcap",
+    ".pcapng": "application/x-pcapng",
+    ".bin": "application/octet-stream",
+    ".elf": "application/octet-stream",
+    ".exe": "application/octet-stream",
+    ".dll": "application/octet-stream",
+    ".so": "application/octet-stream",
 }
 ALLOWED_MARKDOWN_TAGS = {
     "a",
@@ -126,7 +133,10 @@ def validate_attachment(filename: str, content: bytes) -> ValidatedAttachment:
     if media_type is None:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Only PDF, PNG, JPEG, TXT, and ZIP attachments are supported.",
+            detail=(
+                "Only PDF, PNG, JPEG, TXT, ZIP, PCAP, PCAPNG, ELF, EXE, DLL, "
+                "SO, and BIN attachments are supported."
+            ),
         )
 
     if extension == ".pdf" and not content.startswith(b"%PDF-"):
@@ -146,6 +156,19 @@ def validate_attachment(filename: str, content: bytes) -> ValidatedAttachment:
             valid_content = False
     elif extension == ".zip":
         valid_content = _validate_archive(content)
+    elif extension == ".pcap":
+        valid_content = content[:4] in {
+            b"\xd4\xc3\xb2\xa1",
+            b"\xa1\xb2\xc3\xd4",
+            b"\x4d\x3c\xb2\xa1",
+            b"\xa1\xb2\x3c\x4d",
+        } and len(content) >= 24
+    elif extension == ".pcapng":
+        valid_content = content.startswith(b"\x0a\x0d\x0d\x0a") and len(content) >= 28
+    elif extension in {".elf", ".so"}:
+        valid_content = content.startswith(b"\x7fELF") and len(content) >= 16
+    elif extension in {".exe", ".dll"}:
+        valid_content = _is_pe_binary(content)
     else:
         valid_content = True
 
@@ -202,3 +225,13 @@ def _validate_archive(content: bytes) -> bool:
             return True
     except (OSError, ValueError, zipfile.BadZipFile):
         return False
+
+
+def _is_pe_binary(content: bytes) -> bool:
+    if len(content) < 64 or not content.startswith(b"MZ"):
+        return False
+    pe_header_offset = int.from_bytes(content[60:64], byteorder="little")
+    return (
+        64 <= pe_header_offset <= len(content) - 4
+        and content[pe_header_offset:pe_header_offset + 4] == b"PE\x00\x00"
+    )

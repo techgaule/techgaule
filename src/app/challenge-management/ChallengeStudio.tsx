@@ -19,6 +19,7 @@ type EditorValues = {
   category: string;
   difficulty: string;
   description_markdown: string;
+  walkthrough_markdown: string;
   learning_objectives: string;
   prerequisites: string;
   point_value: string;
@@ -43,6 +44,7 @@ function errorText(reason: unknown, fallback: string): string {
 }
 
 function statusLabel(status: ChallengeDraft["status"]): string {
+  if (status === "in_review") return "Pending Review";
   return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
@@ -210,6 +212,7 @@ export function ChallengeStudioHome() {
                   <article><span>Drafts</span><strong>{adminSummary.drafts}</strong><small>Draft and changes requested</small></article>
                   <article><span>Pending reviews</span><strong>{adminSummary.pending_reviews}</strong><small>Awaiting an independent decision</small></article>
                   <article><span>Approved</span><strong>{adminSummary.approved}</strong><small>Ready to publish</small></article>
+                  <article><span>Rejected</span><strong>{adminSummary.rejected}</strong><small>Closed after reviewer decision</small></article>
                   <article><span>Publishing</span><strong>{adminSummary.publishing}</strong><small>Operation in progress</small></article>
                   <article><span>Published</span><strong>{adminSummary.published}</strong><small>Confirmed by CTFd</small></article>
                   <article><span>Publishing failures</span><strong>{adminSummary.publishing_failures}</strong><small>Review retry or reconciliation</small></article>
@@ -245,6 +248,7 @@ export function ChallengeStudioHome() {
                     <option value="in_review">In Review</option>
                     <option value="changes_requested">Changes Requested</option>
                     <option value="approved">Approved</option>
+                    <option value="rejected">Rejected</option>
                     <option value="publishing">Publishing</option>
                     <option value="publishing_failed">Publishing Failed</option>
                     <option value="reconciliation_required">Reconciliation Required</option>
@@ -329,6 +333,7 @@ function initialValues(draft?: ChallengeDraft): EditorValues {
     category: draft?.category ?? categories[0],
     difficulty: draft?.difficulty ?? "beginner",
     description_markdown: draft?.description_markdown ?? "",
+    walkthrough_markdown: draft?.walkthrough_markdown ?? "",
     learning_objectives: draft?.learning_objectives.join("\n") ?? "",
     prerequisites: draft?.prerequisites.join("\n") ?? "",
     point_value: String(draft?.point_value ?? 100),
@@ -366,6 +371,7 @@ export function DraftEditor({
         category: values.category,
         difficulty: values.difficulty,
         description_markdown: values.description_markdown,
+        walkthrough_markdown: values.walkthrough_markdown,
         learning_objectives: listField(values.learning_objectives),
         prerequisites: listField(values.prerequisites),
         challenge_type: "standard",
@@ -453,6 +459,14 @@ export function DraftEditor({
           <span className="studio-label">Sanitized preview</span>
           {markdownPreview(values.description_markdown)}
         </div>
+        <label className="studio-field studio-field-wide">Post-solve walkthrough · Markdown
+          <textarea required minLength={10} maxLength={20000} rows={8} value={values.walkthrough_markdown} onChange={(event) => change("walkthrough_markdown", event.target.value)} />
+          <small>Only learners who have solved the published challenge can access this walkthrough.</small>
+        </label>
+        <div className="studio-field studio-field-wide">
+          <span className="studio-label">Walkthrough preview</span>
+          {markdownPreview(values.walkthrough_markdown)}
+        </div>
         <label className="studio-field studio-field-wide">Learning objectives · one per line
           <textarea required rows={3} value={values.learning_objectives} onChange={(event) => change("learning_objectives", event.target.value)} />
         </label>
@@ -460,17 +474,17 @@ export function DraftEditor({
           <textarea rows={3} value={values.prerequisites} onChange={(event) => change("prerequisites", event.target.value)} />
         </label>
         <label className="studio-field studio-field-wide">Expected flag
-          <input type="password" autoComplete="new-password" maxLength={512} required={!initialDraft} value={values.flag} onChange={(event) => change("flag", event.target.value)} placeholder={initialDraft?.has_flag ? "Stored encrypted; leave blank to keep it" : "Enter expected flag"} />
-          <small>Encrypted at rest; never returned by the API or shown again after saving.</small>
+          <input type="password" autoComplete="new-password" maxLength={512} required={!initialDraft} value={values.flag} onChange={(event) => change("flag", event.target.value)} placeholder={initialDraft?.has_flag ? "Stored encrypted; leave blank to keep it" : "TechGaule{...}"} />
+          <small>Use the TechGaule&#123;...&#125; format. Encrypted at rest; never returned by the API or shown again after saving.</small>
         </label>
         <label className="studio-field studio-field-wide">Attachments
           <input
             type="file"
             multiple
-            accept=".pdf,.png,.jpg,.jpeg,.txt,.zip"
+            accept=".pdf,.png,.jpg,.jpeg,.txt,.zip,.pcap,.pcapng,.bin,.elf,.exe,.dll,.so"
             onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
           />
-          <small>PDF, PNG, JPEG, TXT, or ZIP · up to five files, 10 MiB each and 25 MiB total.</small>
+          <small>PDF, PNG, JPEG, TXT, ZIP, PCAP, PCAPNG, BIN, ELF, EXE, DLL, or SO · up to five files, 10 MiB each and 25 MiB total.</small>
           {initialDraft?.attachments.map((attachment) => (
             <span className="studio-file-existing" key={attachment.id}>{attachment.original_filename} · {Math.ceil(attachment.size_bytes / 1024)} KiB</span>
           ))}
@@ -686,6 +700,8 @@ export function DraftWorkspace({ draftId }: { draftId: string }) {
         <section className="studio-section">
           <h2>Challenge description</h2>
           {markdownPreview(draft.description_markdown)}
+          <h2>Solution walkthrough · reviewer-only until solve</h2>
+          {markdownPreview(draft.walkthrough_markdown)}
           <div className="studio-objective-grid">
             <article><h3>Learning objectives</h3><ul>{draft.learning_objectives.map((item) => <li key={item}>{item}</li>)}</ul></article>
             <article><h3>Prerequisites</h3>{draft.prerequisites.length ? <ul>{draft.prerequisites.map((item) => <li key={item}>{item}</li>)}</ul> : <p>None listed.</p>}</article>
@@ -710,7 +726,7 @@ export function DraftWorkspace({ draftId }: { draftId: string }) {
             <button type="button" className="studio-button studio-button-danger" disabled={busy || !reviewComment.trim()} onClick={() => void review("rejected")}>Reject</button>
             <button type="button" className="studio-button studio-button-primary" disabled={busy} onClick={() => void review("approved")}>Approve</button>
           </div>
-          <p className="studio-help">A rejection is recorded as a rejected review decision and moves the draft to Changes Requested.</p>
+          <p className="studio-help">Request changes to return the challenge to its author. Rejection is terminal; rejected challenges cannot be edited or published.</p>
         </section>
       ) : null}
       {draft.reviews.length ? (

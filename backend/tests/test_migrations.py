@@ -88,8 +88,16 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
         command.upgrade(config, "a61c0de1f3b2")
         assert "challenge_publish_attempts" not in inspect(connection).get_table_names()
 
-        command.upgrade(config, "b72e1fa4c5d6")
+        command.upgrade(config, "e84d0c7a19b2")
         inspector = inspect(connection)
+        assert "walkthrough_markdown" in {
+            column["name"] for column in inspector.get_columns("challenge_drafts")
+        }
+        assert "ctfd_challenge_attempts" in inspector.get_table_names()
+        attempt_indexes = {
+            index["name"] for index in inspector.get_indexes("ctfd_challenge_attempts")
+        }
+        assert "ix_ctfd_challenge_attempts_created" in attempt_indexes
         assert "challenge_publish_attempts" in inspector.get_table_names()
         indexes = {
             index["name"]
@@ -107,6 +115,7 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
             if check["name"] == "ck_challenge_drafts_status"
         )
         assert "reconciliation_required" in status_check
+        assert "'rejected'" in status_check
 
         draft_ids = {
             status: uuid.uuid4()
@@ -115,6 +124,7 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
                 "in_review",
                 "changes_requested",
                 "approved",
+                "rejected",
                 "publishing",
                 "publishing_failed",
                 "reconciliation_required",
@@ -204,6 +214,7 @@ def test_challenge_operations_migration_upgrade_and_downgrade_are_safe():
             "archived",
         ):
             assert downgraded_rows[draft_ids[draft_status].hex][0] == draft_status
+        assert downgraded_rows[draft_ids["rejected"].hex][0] == "changes_requested"
         for draft_status in (
             "publishing",
             "publishing_failed",

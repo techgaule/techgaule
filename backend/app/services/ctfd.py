@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 from fastapi import HTTPException, status
 
+from app.services.challenge_content import ALLOWED_ATTACHMENT_TYPES
+
 from app.config import Settings
 
 
@@ -144,6 +146,11 @@ class CtfdIntegrationClient:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="CTFd returned an invalid attachment location.",
+            )
+        if PurePosixPath(decoded_path).suffix.casefold() not in ALLOWED_ATTACHMENT_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="CTFd attachment type is not allowed.",
             )
 
         started_at = monotonic()

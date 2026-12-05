@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.models import (
+    ChallengeDraft,
     CtfdSsoGrant,
     CtfdTeamMapping,
     CtfdUserMapping,
@@ -327,6 +328,7 @@ class FakeCtfdClient:
             "hints": [{"id": 7, "title": "Look closely", "cost": 5}],
         }
         self.attempt_status = "correct"
+        self.challenge_solved = False
         self.attachment = b"sample attachment"
 
     def request_json(self, endpoint, payload):
@@ -337,6 +339,8 @@ class FakeCtfdClient:
             return self.challenge_detail
         if endpoint.endswith("/attempt"):
             return {"status": self.attempt_status}
+        if endpoint.endswith("/solved"):
+            return {"solved": self.challenge_solved}
         if endpoint.endswith("/hints/unlock"):
             return {
                 "id": payload["hint_id"],
@@ -424,7 +428,7 @@ def test_ctfd_challenge_endpoints_reject_unauthenticated_users(api):
     attempt = client.post(
         "/api/v1/ctfd/challenges/attempt",
         headers=csrf_headers,
-        json={"challenge_id": 11, "submission": "flag{unauthenticated}"},
+        json={"challenge_id": 11, "submission": "TechGaule{unauthenticated}"},
     )
     hint = client.post(
         "/api/v1/ctfd/challenges/11/hints/7/unlock",
@@ -467,7 +471,7 @@ def test_ctfd_flag_attempt_uses_ctfd_result_and_rejects_client_identity(api):
     response = client.post(
         "/api/v1/ctfd/challenges/attempt",
         headers=csrf(client),
-        json={"challenge_id": 11, "submission": "flag{example}"},
+        json={"challenge_id": 11, "submission": "TechGaule{example}"},
     )
     assert response.status_code == 200, response.text
     assert response.json() == {"status": "correct"}
@@ -476,18 +480,114 @@ def test_ctfd_flag_attempt_uses_ctfd_result_and_rejects_client_identity(api):
     assert payload["ctfd_subject"] == identity["subject"]
     assert payload["ctfd_user_id"] == ctfd_user_id
     assert payload["ctfd_team_id"] == ctfd_team_id
-    assert payload["submission"] == "flag{example}"
+    assert payload["submission"] == "TechGaule{example}"
+    assert "TechGaule{example}" not in response.text
 
     forged = client.post(
         "/api/v1/ctfd/challenges/attempt",
         headers=csrf(client),
         json={
             "challenge_id": 11,
-            "submission": "flag{example}",
+            "submission": "TechGaule{example}",
             "ctfd_user_id": 999,
         },
     )
     assert forged.status_code == 422
+
+
+def test_ctfd_flag_attempt_rejects_nonconforming_format_without_forwarding(api):
+    client, sender, _ = api
+    _link_current_personal_user(client, sender)
+    fake = FakeCtfdClient()
+    client.app.dependency_overrides[get_ctfd_client] = lambda: fake
+
+    response = client.post(
+        "/api/v1/ctfd/challenges/attempt",
+        headers=csrf(client),
+        json={"challenge_id": 11, "submission": "flag{invalid-format}"},
+    )
+
+    assert response.status_code == 422
+    assert "flag{invalid-format}" not in response.text
+    assert fake.calls == []
+
+
+def test_ctfd_flag_attempt_rate_limit_is_five_per_user_and_challenge_per_minute(api):
+    client, sender, _ = api
+    _link_current_personal_user(client, sender)
+    fake = FakeCtfdClient()
+    fake.attempt_status = "incorrect"
+    client.app.dependency_overrides[get_ctfd_client] = lambda: fake
+
+    for _ in range(5):
+        response = client.post(
+            "/api/v1/ctfd/challenges/attempt",
+            headers=csrf(client),
+            json={"challenge_id": 11, "submission": "TechGaule{guess}"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "incorrect"}
+
+    limited = client.post(
+        "/api/v1/ctfd/challenges/attempt",
+        headers=csrf(client),
+        json={"challenge_id": 11, "submission": "TechGaule{sixth}"},
+    )
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "60"
+    assert len(fake.calls) == 5
+
+    other_challenge = client.post(
+        "/api/v1/ctfd/challenges/attempt",
+        headers=csrf(client),
+        json={"challenge_id": 12, "submission": "TechGaule{other-challenge}"},
+    )
+    assert other_challenge.status_code == 200
+    assert len(fake.calls) == 6
+
+
+def test_ctfd_walkthrough_requires_a_verified_solve_and_published_authoring_record(api):
+    client, sender, Session = api
+    _link_current_personal_user(client, sender)
+    fake = FakeCtfdClient()
+    client.app.dependency_overrides[get_ctfd_client] = lambda: fake
+
+    locked = client.get("/api/v1/ctfd/challenges/11/walkthrough")
+    assert locked.status_code == 403
+    assert "Inspect the response headers for the token." not in locked.text
+
+    with Session() as db:
+        owner_id = db.scalar(
+            select(CtfdUserMapping.user_id).where(CtfdUserMapping.ctfd_user_id == 101)
+        )
+        db.add(
+            ChallengeDraft(
+                title="Header Hunt",
+                short_description="Find the request.",
+                category="Web Security",
+                difficulty="easy",
+                description_markdown="Inspect the request and response.",
+                walkthrough_markdown="## Solution\nInspect the response headers for the token.",
+                learning_objectives=["Inspect HTTP headers"],
+                prerequisites=[],
+                challenge_type="standard",
+                point_value=100,
+                flag_ciphertext=None,
+                author_id=owner_id,
+                status="published",
+                publish_status="published",
+                ctfd_challenge_id=11,
+            )
+        )
+        db.commit()
+
+    fake.challenge_solved = True
+    unlocked = client.get("/api/v1/ctfd/challenges/11/walkthrough")
+    assert unlocked.status_code == 200, unlocked.text
+    assert unlocked.json() == {
+        "challenge_id": 11,
+        "markdown": "## Solution\nInspect the response headers for the token.",
+    }
 
 
 def test_ctfd_attempt_preserves_incorrect_and_already_solved_results(api):
@@ -506,7 +606,7 @@ def test_ctfd_attempt_preserves_incorrect_and_already_solved_results(api):
         response = client.post(
             "/api/v1/ctfd/challenges/attempt",
             headers=csrf(client),
-            json={"challenge_id": 11, "submission": "not-a-flag"},
+            json={"challenge_id": 11, "submission": "TechGaule{attempt}"},
         )
         assert response.status_code == 200
         assert response.json() == {"status": expected}
@@ -589,6 +689,10 @@ def test_ctfd_integration_client_rejects_untrusted_internal_urls_and_file_urls()
     with pytest.raises(HTTPException) as empty_file_token:
         ctfd.open_attachment("/files/capture.zip?token=")
     assert empty_file_token.value.status_code == 503
+
+    with pytest.raises(HTTPException) as disallowed_extension:
+        ctfd.open_attachment("/files/launch.html?token=signed-token")
+    assert disallowed_extension.value.status_code == 415
 
 
 def test_ctfd_service_outage_returns_a_safe_unavailable_error(monkeypatch):

@@ -32,6 +32,7 @@ from app.models import (
     utcnow,
 )
 from app.services.challenge_content import (
+    ALLOWED_ATTACHMENT_TYPES,
     decrypt_flag,
     render_safe_markdown,
     validate_attachment,
@@ -66,13 +67,14 @@ def _login(client, username: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def _payload(flag: str = "TG{secret-value}") -> dict:
+def _payload(flag: str = "TechGaule{secret-value}") -> dict:
     return {
         "title": "Packet Trail",
         "short_description": "Find the hidden request in a capture.",
         "category": "Network Security",
         "difficulty": "intermediate",
         "description_markdown": "## Objective\nInspect the supplied packet capture and identify the request.",
+        "walkthrough_markdown": "## Solution\nFollow the HTTP request in the capture and verify its response.",
         "learning_objectives": ["Read a basic packet capture"],
         "prerequisites": ["Basic networking"],
         "challenge_type": "standard",
@@ -81,7 +83,7 @@ def _payload(flag: str = "TG{secret-value}") -> dict:
     }
 
 
-def _create_draft(client, flag: str = "TG{secret-value}") -> dict:
+def _create_draft(client, flag: str = "TechGaule{secret-value}") -> dict:
     response = client.post(
         "/api/v1/challenge-management/drafts",
         headers=csrf(client),
@@ -105,15 +107,37 @@ def test_draft_flag_is_encrypted_and_never_returned(api):
     body = response.json()
     assert body["author_id"] == author["id"]
     assert body["has_flag"] is True
+    assert body["walkthrough_markdown"] == _payload()["walkthrough_markdown"]
     assert "flag" not in body
-    assert "TG{secret-value}" not in response.text
+    assert "TechGaule{secret-value}" not in response.text
     assert "<script" not in body["description_html"].lower()
     with Session() as db:
         draft = db.get(ChallengeDraft, uuid.UUID(body["id"]))
         assert draft is not None
-        assert draft.flag_ciphertext != "TG{secret-value}"
-        assert decrypt_flag(draft.flag_ciphertext, get_settings()) == "TG{secret-value}"
+        assert draft.flag_ciphertext != "TechGaule{secret-value}"
+        assert decrypt_flag(draft.flag_ciphertext, get_settings()) == "TechGaule{secret-value}"
         assert db.scalar(select(AuditLog).where(AuditLog.target_id == body["id"])) is not None
+
+
+def test_draft_requires_techgaule_flag_format_and_a_walkthrough(api):
+    client, sender, Session = api
+    _register_with_role(client, sender, Session, "challenge_author", "challengeauthor")
+
+    invalid_flag = client.post(
+        "/api/v1/challenge-management/drafts",
+        headers=csrf(client),
+        json=_payload("legacy{flag}"),
+    )
+    missing_walkthrough_payload = _payload()
+    missing_walkthrough_payload.pop("walkthrough_markdown")
+    missing_walkthrough = client.post(
+        "/api/v1/challenge-management/drafts",
+        headers=csrf(client),
+        json=missing_walkthrough_payload,
+    )
+
+    assert invalid_flag.status_code == 422
+    assert missing_walkthrough.status_code == 422
 
 
 def test_only_author_can_edit_and_reviewers_cannot_self_approve(api):
@@ -149,7 +173,7 @@ def test_only_author_can_edit_and_reviewers_cannot_self_approve(api):
     assert draft["author_id"] == self_reviewer["id"]
 
 
-def test_rejection_maps_to_changes_requested_and_is_preserved_in_review_history(api):
+def test_rejection_is_terminal_and_is_preserved_in_review_history(api):
     client, sender, Session = api
     _register_with_role(client, sender, Session, "challenge_author", "authorsecond")
     _register_with_role(client, sender, Session, "challenge_reviewer", "reviewsecond")
@@ -168,7 +192,7 @@ def test_rejection_maps_to_changes_requested_and_is_preserved_in_review_history(
         json={"decision": "rejected", "comment": "Clarify the expected input."},
     )
     assert rejected.status_code == 200, rejected.text
-    assert rejected.json()["status"] == "changes_requested"
+    assert rejected.json()["status"] == "rejected"
     assert rejected.json()["reviews"][0]["decision"] == "rejected"
 
     _login(client, "authorsecond")
@@ -177,23 +201,50 @@ def test_rejection_maps_to_changes_requested_and_is_preserved_in_review_history(
         headers=csrf(client),
         json={"short_description": "Find and explain the hidden request."},
     )
-    assert updated.status_code == 200, updated.text
+    assert updated.status_code == 409
+    resubmitted = client.post(
+        f"/api/v1/challenge-management/drafts/{draft['id']}/submit",
+        headers=csrf(client),
+    )
+    assert resubmitted.status_code == 409
+    with Session() as db:
+        assert len(db.scalars(select(ChallengeReview)).all()) == 1
+
+
+def test_requested_changes_can_be_edited_and_resubmitted_for_review(api):
+    client, sender, _ = api
+    _register_with_role(client, sender, _, "challenge_author", "requestedchangesauthor")
+    _register_with_role(client, sender, _, "challenge_reviewer", "requestedchangesreviewer")
+    _login(client, "requestedchangesauthor")
+    draft = _create_draft(client)
+
+    submitted = client.post(
+        f"/api/v1/challenge-management/drafts/{draft['id']}/submit",
+        headers=csrf(client),
+    )
+    assert submitted.status_code == 200
+    _login(client, "requestedchangesreviewer")
+    changes = client.post(
+        f"/api/v1/challenge-management/drafts/{draft['id']}/reviews",
+        headers=csrf(client),
+        json={"decision": "requested_changes", "comment": "Add the missing learning objective."},
+    )
+    assert changes.status_code == 200
+    assert changes.json()["status"] == "changes_requested"
+
+    _login(client, "requestedchangesauthor")
+    edited = client.patch(
+        f"/api/v1/challenge-management/drafts/{draft['id']}",
+        headers=csrf(client),
+        json={"short_description": "Updated explanation for the exercise."},
+    )
+    assert edited.status_code == 200
     resubmitted = client.post(
         f"/api/v1/challenge-management/drafts/{draft['id']}/submit",
         headers=csrf(client),
     )
     assert resubmitted.status_code == 200
-    _login(client, "reviewsecond")
-    approved = client.post(
-        f"/api/v1/challenge-management/drafts/{draft['id']}/reviews",
-        headers=csrf(client),
-        json={"decision": "approved"},
-    )
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "approved"
-    assert [item["decision"] for item in approved.json()["reviews"]] == ["rejected", "approved"]
-    with Session() as db:
-        assert len(db.scalars(select(ChallengeReview)).all()) == 2
+    assert resubmitted.json()["status"] == "in_review"
 
 
 class FakePublisher:
@@ -286,7 +337,7 @@ def test_publish_is_idempotent_and_removes_flag_ciphertext_after_confirmation(ap
     _register_with_role(client, sender, Session, "challenge_author", "publishauthor")
     _register_with_role(client, sender, Session, "super_admin", "publishadmin")
     _login(client, "publishauthor")
-    draft = _create_draft(client, "TG{publish-me}")
+    draft = _create_draft(client, "TechGaule{publish-me}")
     _approve(client, draft["id"], "publishauthor", "publishadmin")
     publisher = FakePublisher()
     client.app.dependency_overrides[get_ctfd_admin_client] = lambda: publisher
@@ -302,9 +353,9 @@ def test_publish_is_idempotent_and_removes_flag_ciphertext_after_confirmation(ap
     assert len(published.json()["publish_attempts"]) == 1
     assert published.json()["publish_attempts"][0]["outcome"] == "published"
     assert published.json()["publish_attempts"][0]["completed_at"] is not None
-    assert "TG{publish-me}" not in published.text
+    assert "TechGaule{publish-me}" not in published.text
     assert publisher.created[0]["challenge_type"] == "standard"
-    assert publisher.flags == [(701, "TG{publish-me}")]
+    assert publisher.flags == [(701, "TechGaule{publish-me}")]
     assert publisher.tags == [(701, "intermediate")]
     assert publisher.visible == [701]
     with Session() as db:
@@ -324,7 +375,7 @@ def test_known_partial_publish_failure_can_resume_without_duplicate_creation(api
     _register_with_role(client, sender, Session, "challenge_author", "failureauthor")
     _register_with_role(client, sender, Session, "super_admin", "failureadmin")
     _login(client, "failureauthor")
-    draft = _create_draft(client, "TG{retain-until-confirmed}")
+    draft = _create_draft(client, "TechGaule{retain-until-confirmed}")
     _approve(client, draft["id"], "failureauthor", "failureadmin")
     publisher = FakePublisher(fail_at="tag")
     client.app.dependency_overrides[get_ctfd_admin_client] = lambda: publisher
@@ -374,7 +425,7 @@ def test_flag_reconciliation_failure_retries_against_existing_ctfd_id(api):
     _register_with_role(client, sender, Session, "challenge_author", "flagretryauthor")
     _register_with_role(client, sender, Session, "super_admin", "flagretryadmin")
     _login(client, "flagretryauthor")
-    draft = _create_draft(client, "TG{flag-reconciliation}")
+    draft = _create_draft(client, "TechGaule{flag-reconciliation}")
     _approve(client, draft["id"], "flagretryauthor", "flagretryadmin")
     publisher = FakePublisher(fail_at="flag")
     client.app.dependency_overrides[get_ctfd_admin_client] = lambda: publisher
@@ -386,7 +437,7 @@ def test_flag_reconciliation_failure_retries_against_existing_ctfd_id(api):
     )
     assert failed.status_code == 503
     assert len(publisher.created) == 1
-    assert publisher.flags == [(701, "TG{flag-reconciliation}")]
+    assert publisher.flags == [(701, "TechGaule{flag-reconciliation}")]
     with Session() as db:
         stored = db.get(ChallengeDraft, uuid.UUID(draft["id"]))
         assert stored.status == "publishing_failed"
@@ -399,7 +450,7 @@ def test_flag_reconciliation_failure_retries_against_existing_ctfd_id(api):
     assert retried.status_code == 200, retried.text
     assert retried.json()["status"] == "published"
     assert len(publisher.created) == 1
-    assert publisher.flags == [(701, "TG{flag-reconciliation}")]
+    assert publisher.flags == [(701, "TechGaule{flag-reconciliation}")]
 
 
 def test_retry_reuses_stable_ctfd_attachment_location_after_uncertain_upload(api):
@@ -823,7 +874,7 @@ def test_late_ctfd_create_response_after_recovery_preserves_id_and_allows_safe_r
 
 def test_unknown_ctfd_create_outcome_is_not_retryable_and_history_is_redacted(api):
     client, sender, Session = api
-    secret_flag = "TG{never-log-this-value}"
+    secret_flag = "TechGaule{never-log-this-value}"
     _register_with_role(client, sender, Session, "challenge_author", "unknownauthor")
     _register_with_role(client, sender, Session, "super_admin", "unknownadmin")
     _login(client, "unknownauthor")
@@ -1019,6 +1070,26 @@ def test_attachment_validation_rejects_mismatched_magic_and_unsafe_names():
     assert validated.media_type == "text/plain"
     assert len(validated.sha256_hex) == 64
 
+    for filename, content in (
+        ("capture.pcap", b"\xd4\xc3\xb2\xa1" + b"\x00" * 20),
+        ("capture.pcapng", b"\x0a\x0d\x0d\x0a" + b"\x00" * 24),
+        ("payload.elf", b"\x7fELF" + b"\x00" * 12),
+        ("payload.exe", b"MZ" + b"\x00" * 58 + b"\x40\x00\x00\x00PE\x00\x00"),
+        ("payload.bin", b"\x00\x01\x02"),
+    ):
+        validated = validate_attachment(filename, content)
+        assert validated.filename == filename
+        assert validated.media_type == ALLOWED_ATTACHMENT_TYPES[
+            filename[filename.rfind("."):].lower()
+        ]
+
+    try:
+        validate_attachment("capture.pcap", b"not a capture")
+    except HTTPException as error:
+        assert error.status_code == 415
+    else:
+        raise AssertionError("A malformed PCAP attachment was accepted.")
+
 
 def test_published_difficulty_tags_use_product_labels_and_read_legacy_values():
     assert _challenge_difficulty({}, ["difficulty:intermediate"]) == "Intermediate"
@@ -1112,7 +1183,7 @@ def test_ctfd_admin_publisher_uses_fixed_authenticated_payloads(monkeypatch):
         point_value=250,
         challenge_type="standard",
     )
-    client.add_static_flag(challenge_id, "TG{secret}")
+    client.add_static_flag(challenge_id, "TechGaule{secret}")
     client.add_difficulty_tag(challenge_id, "advanced")
     client.upload_attachment(
         challenge_id,
@@ -1141,7 +1212,7 @@ def test_ctfd_admin_publisher_uses_fixed_authenticated_payloads(monkeypatch):
     flag_get = next(request for request in requests if request.url.path == "/api/v1/flags" and request.method == "GET")
     assert flag_get.url.params["challenge_id"] == "88"
     flag_post = next(request for request in requests if request.url.path == "/api/v1/flags" and request.method == "POST")
-    assert json.loads(flag_post.content)["content"] == "TG{secret}"
+    assert json.loads(flag_post.content)["content"] == "TechGaule{secret}"
     tag_post = next(request for request in requests if request.url.path == "/api/v1/tags" and request.method == "POST")
     assert json.loads(tag_post.content)["value"] == "difficulty:advanced"
     file_post = next(request for request in requests if request.url.path == "/api/v1/files")
@@ -1186,8 +1257,8 @@ def test_ctfd_flag_and_tag_reconciliation_prevents_duplicate_records(monkeypatch
         )
     )
 
-    client.add_static_flag(88, "TG{secret}")
-    client.add_static_flag(88, "TG{secret}")
+    client.add_static_flag(88, "TechGaule{secret}")
+    client.add_static_flag(88, "TechGaule{secret}")
     client.add_difficulty_tag(88, "advanced")
     client.add_difficulty_tag(88, "advanced")
 

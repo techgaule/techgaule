@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.dependencies import CSRF_COOKIE, SESSION_COOKIE, get_current_session
 from app.db import get_db
-from app.dependencies import get_current_user, require_csrf
+from app.dependencies import get_current_user, has_platform_permission, require_csrf
 from app.models import (
     AuditLog,
     Notification,
@@ -60,6 +60,19 @@ def user_dashboard(
         "organization_roles": roles,
         "learning_paths_enrolled": learning_paths_enrolled,
         "completed_learning_modules": completed_learning_modules,
+        "capabilities": {
+            "can_access_challenge_studio": any(
+                has_platform_permission(db, user.id, permission)
+                for permission in (
+                    "challenges.author",
+                    "challenges.review",
+                    "challenges.publish",
+                )
+            ),
+            "can_access_academy_content": has_platform_permission(
+                db, user.id, "platform.admin"
+            ),
+        },
         "challenge_status": "unavailable",
         "notice": "Challenge statistics will appear when CTFd integration is available.",
     }

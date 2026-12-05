@@ -27,6 +27,8 @@ def clear_statistics_caches():
 class FakePersonalStatisticsClient:
     def __init__(self, value=None, error=None):
         self.value = value or {
+            "score": 425,
+            "rank": 3,
             "solved_challenges": 2,
             "submission_count": 5,
             "successful_submissions": 2,
@@ -42,11 +44,14 @@ class FakePersonalStatisticsClient:
         }
         self.error = error
         self.calls = []
+        self.attempt_status = "correct"
 
     def request_json(self, endpoint, payload):
         self.calls.append((endpoint, payload))
         if self.error is not None:
             raise self.error
+        if endpoint.endswith("/challenges/attempt"):
+            return {"status": self.attempt_status}
         return self.value
 
 
@@ -135,6 +140,8 @@ def test_personal_statistics_use_only_the_mapped_identity_and_are_cached(api):
     second = client.get("/api/v1/ctfd/statistics/me")
 
     assert first.status_code == 200, first.text
+    assert first.json()["statistics"]["score"] == 425
+    assert first.json()["statistics"]["rank"] == 3
     assert first.json()["statistics"]["solved_challenges"] == 2
     assert second.json() == first.json()
     assert len(fake.calls) == 1
@@ -145,6 +152,30 @@ def test_personal_statistics_use_only_the_mapped_identity_and_are_cached(api):
         "ctfd_user_id": mapped_user_id,
         "ctfd_team_id": mapped_team_id,
     }
+
+
+def test_correct_ctfd_attempt_invalidates_cached_personal_score(api):
+    client, sender, _ = api
+    _link_current_personal_user(client, sender)
+    fake = FakePersonalStatisticsClient()
+    client.app.dependency_overrides[get_ctfd_client] = lambda: fake
+
+    initial = client.get("/api/v1/ctfd/statistics/me")
+    attempt = client.post(
+        "/api/v1/ctfd/challenges/attempt",
+        headers=csrf(client),
+        json={"challenge_id": 11, "submission": "TechGaule{new-solve}"},
+    )
+    refreshed = client.get("/api/v1/ctfd/statistics/me")
+
+    assert initial.status_code == 200
+    assert attempt.status_code == 200
+    assert refreshed.status_code == 200
+    assert [endpoint for endpoint, _ in fake.calls] == [
+        "/plugins/techgaule/statistics/me",
+        "/plugins/techgaule/challenges/attempt",
+        "/plugins/techgaule/statistics/me",
+    ]
 
 
 def test_personal_statistics_without_identity_are_explicitly_unavailable(api):
