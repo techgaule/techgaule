@@ -260,20 +260,22 @@ button {
 .brand-image {
   position: relative;
   display: block;
-  width: 165px;
-  height: 44px;
+  width: 210px;
+  height: 56px;
   overflow: hidden;
   background: var(--color-page);
 }
 
-.brand-image img {
+.brand-logo-image {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   object-position: center 50%;
 }
 
 .brand-lockup-footer .brand-image {
-  width: 190px;
-  height: 50px;
+  width: 230px;
+  height: 62px;
 }
 
 .brand-tagline {
@@ -1941,8 +1943,8 @@ button {
   }
 
   .brand-lockup-header .brand-image {
-    width: 150px;
-    height: 40px;
+    width: 180px;
+    height: 48px;
   }
 
   .footer-bottom {

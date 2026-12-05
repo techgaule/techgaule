@@ -14,11 +14,10 @@ export default function BrandLogo({ placement, isDark = false }: BrandLogoProps)
         <Image
           src={src}
           alt="TechGaule — Nepal Cybersecurity Community"
-          width={200}
-          height={60}
-          className="h-9 w-auto max-w-[180px] object-contain shrink-0 select-none"
+          fill
+          className="brand-logo-image object-contain shrink-0 select-none"
           priority={placement === "header"}
-          sizes={placement === "header" ? "165px" : "190px"}
+          sizes={placement === "header" ? "210px" : "230px"}
         />
       </span>
       <span className="brand-tagline">Gaule ko Soch, Hacker ko Approach.</span>
