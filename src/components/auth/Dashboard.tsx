@@ -9,10 +9,12 @@ import type {
   ApiUser,
   DashboardResponse as DashboardPayload,
   ItemsResponse,
+  NotificationListResponse,
   UserActivity as Activity,
-  UserNotification as Notification,
 } from "@/shared/api/contracts";
 import type { LearningAchievement, LearningEnrollment, LearningPath } from "@/modules/academy/contracts";
+import type { CommunitySummary } from "@/modules/community/contracts";
+import type { LabProgress } from "@/modules/practice/contracts";
 import type { ActiveSession } from "@/security/contracts";
 import type {
   AggregateStatistics,
@@ -39,39 +41,29 @@ function StatisticsStatusNote({
   ) : null;
 }
 
-function StatisticsDashboard() {
-  const [personal, setPersonal] = useState<StatisticsResponse<PersonalStatistics> | null>(null);
+function StatisticsDashboard({ personal }: { personal: StatisticsResponse<PersonalStatistics> | null }) {
   const [aggregate, setAggregate] = useState<StatisticsResponse<AggregateStatistics> | null>(null);
-  const [personalError, setPersonalError] = useState("");
   const [aggregateDenied, setAggregateDenied] = useState(false);
   const [aggregateError, setAggregateError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      apiRequest<StatisticsResponse<PersonalStatistics>>("/ctfd/statistics/me")
-        .then((result) => {
-          if (active) setPersonal(result);
-        })
-        .catch(() => {
-          if (active) setPersonalError("Personal CTF statistics could not be loaded.");
-        }),
-      apiRequest<StatisticsResponse<AggregateStatistics>>("/ctfd/statistics/admin")
-        .then((result) => {
-          if (active) setAggregate(result);
-        })
-        .catch((error: unknown) => {
-          if (!active) return;
-          if (error instanceof ApiError && error.status === 403) {
-            setAggregateDenied(true);
-          } else {
-            setAggregateError("Platform statistics are temporarily unavailable.");
-          }
-        }),
-    ]).finally(() => {
-      if (active) setLoading(false);
-    });
+    apiRequest<StatisticsResponse<AggregateStatistics>>("/ctfd/statistics/admin")
+      .then((result) => {
+        if (active) setAggregate(result);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 403) {
+          setAggregateDenied(true);
+        } else {
+          setAggregateError("Platform statistics are temporarily unavailable.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -92,7 +84,6 @@ function StatisticsDashboard() {
         </div>
       </header>
       {loading ? <p className="auth-loading" role="status">Loading CTF statistics…</p> : null}
-      {personalError ? <p className="auth-alert auth-alert-error" role="alert">{personalError}</p> : null}
       {personal ? <StatisticsStatusNote result={personal} /> : null}
 
       <section className="account-stats" aria-label="Personal CTF statistics">
@@ -204,11 +195,15 @@ export default function Dashboard({
   const [ctfScore, setCtfScore] = useState<{ score: number; rank: number | null } | null>(null);
   const [ctfScoreLoading, setCtfScoreLoading] = useState(true);
   const [ctfScoreUnavailable, setCtfScoreUnavailable] = useState(false);
+  const [ctfPersonal, setCtfPersonal] = useState<StatisticsResponse<PersonalStatistics> | null>(null);
   const [enrollments, setEnrollments] = useState<LearningEnrollment[]>([]);
   const [availablePaths, setAvailablePaths] = useState<LearningPath[]>([]);
   const [achievements, setAchievements] = useState<LearningAchievement[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifications, setNotifications] = useState<NotificationListResponse["items"]>([]);
+  const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
+  const [labProgress, setLabProgress] = useState<LabProgress | null>(null);
+  const [community, setCommunity] = useState<CommunitySummary>({ organizations: [], teams: [] });
   const [activeSection, setActiveSection] = useState(initialSection);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -220,6 +215,7 @@ export default function Dashboard({
     apiRequest<StatisticsResponse<PersonalStatistics>>("/ctfd/statistics/me")
       .then((result) => {
         if (!active) return;
+        setCtfPersonal(result);
         if (result.statistics) {
           setCtfScore({
             score: result.statistics.score,
@@ -244,30 +240,40 @@ export default function Dashboard({
 
   useEffect(() => {
     let active = true;
-    Promise.all([
+    Promise.allSettled([
       apiRequest<DashboardPayload>("/users/me/dashboard"),
       apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments"),
       apiRequest<ItemsResponse<LearningPath>>("/users/me/learning-paths"),
       apiRequest<ItemsResponse<LearningAchievement>>("/users/me/achievements"),
       apiRequest<ItemsResponse<Activity>>("/users/me/dashboard/recent-activities"),
-      apiRequest<ItemsResponse<Notification>>("/users/me/notifications?page_size=5"),
+      apiRequest<NotificationListResponse>("/users/me/notifications?page_size=5"),
+      apiRequest<LabProgress>("/labs/my-progress"),
+      apiRequest<CommunitySummary>("/users/me/community-summary"),
     ])
-      .then(([dashboard, learning, paths, badges, activity, notification]) => {
+      .then((results) => {
         if (!active) return;
-        setData(dashboard);
-        setEnrollments(learning.items);
-        setAvailablePaths(paths.items);
-        setAchievements(badges.items);
-        setActivities(activity.items);
-        setNotifications(notification.items);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        if (reason instanceof ApiError && reason.status === 401) {
+        const [dashboard, learning, paths, badges, activity, notification, labs, organizationsResult] = results;
+        if (dashboard.status === "fulfilled") {
+          setData(dashboard.value);
+        } else if (dashboard.reason instanceof ApiError && dashboard.reason.status === 401) {
           router.replace("/login?next=/dashboard");
           return;
         }
-        setError(reason instanceof Error ? reason.message : "Your dashboard could not be loaded.");
+        if (learning.status === "fulfilled") setEnrollments(learning.value.items);
+        if (paths.status === "fulfilled") setAvailablePaths(paths.value.items);
+        if (badges.status === "fulfilled") setAchievements(badges.value.items);
+        if (activity.status === "fulfilled") setActivities(activity.value.items);
+        if (notification.status === "fulfilled") {
+          setNotifications(notification.value.items);
+          setNotificationUnreadCount(notification.value.unread_count);
+        }
+        if (labs.status === "fulfilled") setLabProgress(labs.value);
+        if (organizationsResult.status === "fulfilled") setCommunity(organizationsResult.value);
+
+        const rejected = results.find((result) => result.status === "rejected") as PromiseRejectedResult | undefined;
+        if (dashboard.status !== "fulfilled" || (rejected && rejected.reason instanceof ApiError && rejected.reason.status === 0)) {
+          setError(rejected?.reason instanceof Error ? rejected.reason.message : "Some dashboard information could not be loaded.");
+        }
       })
       .finally(() => {
         if (active) setDashboardLoading(false);
@@ -282,8 +288,16 @@ export default function Dashboard({
     setError("");
     try {
       await apiRequest(`/users/me/learning-paths/${pathId}/enroll`, { method: "POST" });
-      const learning = await apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments");
+      const [dashboard, learning, badges, activity] = await Promise.all([
+        apiRequest<DashboardPayload>("/users/me/dashboard"),
+        apiRequest<ItemsResponse<LearningEnrollment>>("/users/me/learning-enrollments"),
+        apiRequest<ItemsResponse<LearningAchievement>>("/users/me/achievements"),
+        apiRequest<ItemsResponse<Activity>>("/users/me/dashboard/recent-activities"),
+      ]);
+      setData(dashboard);
       setEnrollments(learning.items);
+      setAchievements(badges.items);
+      setActivities(activity.items);
       setActiveSection("learning");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Enrollment failed.");
@@ -300,6 +314,7 @@ export default function Dashboard({
           item.id === notificationId ? { ...item, read_at: new Date().toISOString() } : item,
         ),
       );
+      setNotificationUnreadCount((count) => Math.max(0, count - 1));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not update notification.");
     }
@@ -340,6 +355,8 @@ export default function Dashboard({
             ["ctf-statistics", "CTF statistics"],
             ["activity", "Activity history"],
             ["notifications", "Notifications"],
+            ["practice-labs", "Practice Labs"],
+            ["organizations", "Organizations"],
           ].map(([id, label]) => (
             <button
               type="button"
@@ -439,7 +456,7 @@ export default function Dashboard({
               ))}</div>
             </section>
           ) : null}
-          {activeSection === "ctf-statistics" ? <StatisticsDashboard /> : null}
+          {activeSection === "ctf-statistics" ? <StatisticsDashboard personal={ctfPersonal} /> : null}
           {activeSection === "activity" ? (
             <section className="account-panel"><div className="account-panel-heading"><div><h2>Activity history</h2><p>Recent account and learning events.</p></div></div>
               {activities.length ? <div className="dashboard-timeline">{activities.map((item) => <article key={item.id}><strong>{item.description}</strong><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></article>)}</div> : <p className="account-muted">No activity yet.</p>}
@@ -447,9 +464,42 @@ export default function Dashboard({
           ) : null}
           {activeSection === "notifications" ? (
             <section className="account-panel"><div className="account-panel-heading"><div><h2>Notifications</h2><p>Account and learning updates.</p></div></div>
+              {notificationUnreadCount ? <p className="account-muted">{notificationUnreadCount} unread</p> : <p className="account-muted">No unread notifications.</p>}
               {notifications.length ? notifications.map((item) => (
                 <article className="dashboard-notification" key={item.id}><div><strong>{item.title}</strong><p>{item.message}</p></div>{item.read_at ? <span>Read</span> : <button type="button" onClick={() => void markNotificationRead(item.id)}>Mark read</button>}</article>
               )) : <p className="account-muted">No notifications.</p>}
+            </section>
+          ) : null}
+          {activeSection === "practice-labs" ? (
+            <section className="account-panel">
+              <div className="account-panel-heading"><div><h2>Practice Labs</h2><p>Your version-pinned lab attempts and completions.</p></div><Link className="path-link" href="/practice">Open Practice Labs</Link></div>
+              {labProgress === null ? <p className="auth-loading" role="status">Loading Practice Lab progress…</p> : labProgress.summary.started === 0 ? <p className="account-muted">No Practice Lab attempts yet.</p> : (
+                <>
+                  <div className="account-stats">
+                    <article className="account-stat"><span>Started</span><strong>{labProgress.summary.started}</strong></article>
+                    <article className="account-stat"><span>In progress</span><strong>{labProgress.summary.in_progress}</strong></article>
+                    <article className="account-stat"><span>Completed</span><strong>{labProgress.summary.completed}</strong></article>
+                  </div>
+                  {labProgress.in_progress.map((item) => {
+                    const percent = item.total_checkpoints ? Math.round((item.completed_checkpoints / item.total_checkpoints) * 100) : 0;
+                    return <article className="dashboard-learning-row" key={item.attempt_id}><div><strong>{item.title}</strong><p>Version {item.version_number}</p></div><span>{percent}%</span><Link className="path-link" href={`/practice/${item.slug}/work?attempt_id=${item.attempt_id}`}>Resume</Link></article>;
+                  })}
+                  {labProgress.completed.slice(0, 5).map((item) => (
+                    <article className="dashboard-learning-row" key={`${item.slug}-${item.version_number}-${item.completed_at}`}><div><strong>{item.title}</strong><p>Version {item.version_number}</p></div><Link className="path-link" href={`/practice/${item.slug}`}>Review</Link></article>
+                  ))}
+                </>
+              )}
+            </section>
+          ) : null}
+          {activeSection === "organizations" ? (
+            <section className="account-panel">
+              <div className="account-panel-heading"><div><h2>Organizations</h2><p>Your memberships and accessible communities.</p></div><Link className="path-link" href="/organizations">Manage organizations</Link></div>
+              {community.organizations.length ? <div className="dashboard-path-grid">{community.organizations.map((organization) => (
+                <article className="dashboard-path-card" key={organization.id}><span className="eyebrow">{organization.role}</span><h3>{organization.name}</h3><p>{organization.description || "Community organization"}</p><Link className="button button-secondary" href={`/organizations/${organization.id}`}>Open organization</Link></article>
+              ))}</div> : <p className="account-muted">No organization memberships found.</p>}
+              {community.teams.length ? <div className="dashboard-timeline" aria-label="Team memberships"><h3>Teams</h3>{community.teams.map((team) => (
+                <article key={team.id}><strong>{team.name}</strong><p>{team.organization_name} · {team.role}</p><Link className="path-link" href={`/teams/${team.id}`}>Open team</Link></article>
+              ))}</div> : <p className="account-muted">No team memberships found.</p>}
             </section>
           ) : null}
       </div>
@@ -490,7 +540,11 @@ export function ProfileSettings() {
           linkedin_url: current.linkedin_url || "",
         });
       })
-      .catch(() => router.replace("/login?next=/profile"));
+      .catch((reason: unknown) => {
+        if (reason instanceof ApiError && reason.status === 401) {
+          router.replace("/login?next=/profile");
+        }
+      });
     void apiRequest<ItemsResponse<ActiveSession>>("/users/me/settings/sessions")
       .then((response) => {
         setSessions(response.items);

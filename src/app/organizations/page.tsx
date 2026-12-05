@@ -4,7 +4,6 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/shared/api/client";
-import type { ItemsResponse } from "@/shared/api/contracts";
 import type { Organization } from "@/modules/community/contracts";
 
 export default function OrganizationsPage() {
@@ -18,8 +17,8 @@ export default function OrganizationsPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    apiRequest<ItemsResponse<Organization>>("/organizations")
-      .then((result) => setOrganizations(result.items))
+    apiRequest<Organization[]>("/organizations")
+      .then((result) => setOrganizations(result))
       .catch(() => router.replace("/login?next=/organizations"));
   }, [router]);
 

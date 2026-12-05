@@ -59,6 +59,32 @@ def test_organization_membership_is_scoped_and_roles_cannot_be_profile_edited(ap
         assert role.scope == "organization"
         assert role.name == "owner"
 
+
+def test_community_summary_is_authenticated_and_self_scoped(api):
+    client, sender, Session = api
+    assert client.get("/api/v1/users/me/community-summary").status_code == 401
+
+    register_and_verify(client, sender)
+    organization = client.post(
+        "/api/v1/organizations",
+        headers=csrf(client),
+        json={"name": "Summary Group", "slug": "summary-group", "visibility": "public"},
+    )
+    assert organization.status_code == 201
+
+    team = client.post(
+        f"/api/v1/organizations/{organization.json()['id']}/teams",
+        headers=csrf(client),
+        json={"name": "Summary Team", "slug": "summary-team", "visibility": "public"},
+    )
+    assert team.status_code == 201
+
+    summary = client.get("/api/v1/users/me/community-summary")
+    assert summary.status_code == 200
+    assert summary.json()["organizations"][0]["id"] == organization.json()["id"]
+    assert summary.json()["teams"][0]["id"] == team.json()["id"]
+
+
 def test_user_cannot_create_org_without_auth_or_access_another_org(api):
     client, sender, _ = api
     public = client.post(

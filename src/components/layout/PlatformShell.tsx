@@ -24,7 +24,7 @@ const navigation = [
   { label: "Learning", href: "/learn", icon: BookOpen },
   { label: "Practice Labs", href: "/practice", icon: FlaskConical },
   { label: "CTF Arena", href: "/challenges", icon: Trophy },
-  { label: "Community", href: "/#community", icon: UsersRound },
+  { label: "Community", href: "/organizations", icon: UsersRound },
   { label: "My Profile", href: "/profile", icon: UserRound },
 ];
 
@@ -80,8 +80,8 @@ export default function PlatformShell({ children }: { children: ReactNode }) {
           {navigation.map(({ label, href, icon: Icon }) => {
             const active = label === "CTF Arena"
               ? pathname.startsWith("/challenges") || pathname.startsWith("/ctf")
-              : href === "/#community"
-                ? false
+              : href === "/organizations"
+                ? pathname.startsWith("/organizations") || pathname.startsWith("/teams") || pathname.startsWith("/invitations")
                 : pathname === href || (href !== "/dashboard" && pathname.startsWith(`${href}/`));
             return (
               <Link

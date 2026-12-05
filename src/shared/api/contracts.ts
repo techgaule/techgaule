@@ -47,3 +47,11 @@ export type UserNotification = {
   read_at: string | null;
   created_at: string;
 };
+
+export type NotificationListResponse = {
+  items: UserNotification[];
+  total: number;
+  unread_count: number;
+  page: number;
+  page_size: number;
+};

@@ -73,3 +73,26 @@ export type TeamMember = {
 };
 
 export type TeamDashboard = { active_members: number };
+
+export type CommunitySummary = {
+  organizations: {
+    id: string;
+    name: string;
+    slug: string;
+    role: string;
+    visibility: "public" | "private";
+    organization_type: string;
+    description: string;
+    status: string;
+  }[];
+  teams: {
+    id: string;
+    organization_id: string;
+    organization_name: string;
+    name: string;
+    slug: string;
+    role: string;
+    visibility: "public" | "private";
+    status: string;
+  }[];
+};

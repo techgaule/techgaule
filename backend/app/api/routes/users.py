@@ -32,7 +32,11 @@ from app.modules.academy.service import (
     list_user_enrollments,
     update_user_progress,
 )
-from app.modules.community.service import user_organization_roles
+from app.modules.community.service import (
+    user_community_summary,
+    user_organization_count,
+    user_organization_roles,
+)
 from app.modules.identity.presenters import user_response
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -56,7 +60,7 @@ def user_dashboard(
     )
     return {
         "user": user_response(db, user),
-        "organization_count": len(roles),
+        "organization_count": user_organization_count(db, user.id),
         "organization_roles": roles,
         "learning_paths_enrolled": learning_paths_enrolled,
         "completed_learning_modules": completed_learning_modules,
@@ -76,6 +80,14 @@ def user_dashboard(
         "challenge_status": "unavailable",
         "notice": "Challenge statistics will appear when CTFd integration is available.",
     }
+
+
+@router.get("/me/community-summary")
+def community_summary(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return user_community_summary(db, user.id)
 
 
 @router.get("/me/dashboard/recent-activities")
